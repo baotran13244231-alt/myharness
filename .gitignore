@@ -1,0 +1,30 @@
+# Rust build products
+/target/
+/build/
+
+# Local credentials: examples may contain placeholders only
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime state and transcripts
+/.myharness/
+/sessions/
+/logs/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Editor and OS noise
+__pycache__/
+*.pyc
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+
+# Cargo.lock is intentionally NOT ignored for this application.

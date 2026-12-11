@@ -1,0 +1,5 @@
+# Bundled Rust LLD avoids requiring a separate Visual Studio/GCC installation.
+# Verified with stable Rust 1.100.1 on x86_64 Windows GNU.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
