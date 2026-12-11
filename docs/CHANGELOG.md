@@ -1,5 +1,21 @@
 # Project changelog
 
+## 2026-12-11 — Bilingual documentation for private GitHub publication
+
+The owner requested a professional GitHub commit with English and Vietnamese content. Added a complete Vietnamese README, language navigation and portable Windows build/provider instructions while retaining the detailed safety limits and evidence distinctions. The selected publication tree keeps the verified application source from initial commit `3c2d8c5`; unfinished first-use setup source, tests and planning edits remain local and are excluded. The completed plain-text scoped review is recorded below without changing historical receipts.
+
+Publication targets a private repository in the authenticated owner's account. Private provider configuration, keys, runtime data, binaries and test-work artifacts are excluded. No project license, public visibility, release asset, signing or CI result is implied. The exact committed tree will be checked separately from ongoing local work and read back from GitHub after pushing.
+
+Files: README.md, README.vi.md, docs/INDEX.md, docs/CHANGELOG.md. No application behavior changed in this documentation commit.
+
+## 2026-12-11 — Plain-text scoped review completed after retry
+
+After explicit renewed consent, the original independent reviewer completed the previously blocked full provider-baseline comparison. Removing only the conversational-style insertion reproduces the captured baseline; authorization, protocol and tool-policy instructions are unchanged. The reviewer also reran the two-protocol exact-Markdown-document regression: one passed, eight filtered, exit 0. The scoped verdict passed with no security concerns, logic errors or suggestions. The parent matched both current source hashes to the reviewed snapshot (`src/provider.rs`: `feec483a152a3fa09ca7756dacf724b25a9652fc10fbd05f780a44590d7b3e75`; `tests/agent.rs`: `4cb0ad498432361a7685a2eebba7d5637ecdc226c95587a8bec1140bbf60de8a`).
+
+This closes the comparison limitation recorded at the initial commit; it does not rewrite that historical receipt. Coverage is the plain-text instruction, affected request paths and regression, not the new first-use setup or a complete application audit. Style remains model guidance rather than a guaranteed Markdown filter. First-use setup is still being implemented and verified separately. No private configuration, credentials or Git history changed during this review.
+
+Files: docs/CHANGELOG.md. Reviewed source files were not modified by the retry.
+
 ## 2026-12-11 — Initial local commit authorization
 
 The owner requested a professional initial commit with English and Vietnamese descriptions. The snapshot includes the Rust application, lockfile, Windows build configuration, tests and canonical documentation. Private credentials, runtime state, generated binaries and test-work artifacts remain outside the commit. This authorization covers a local Git commit only, not a remote, push or public release.

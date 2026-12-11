@@ -10,6 +10,7 @@ Updated: 2026-12-11. Status: labelled terminal chat, approved source-edit/create
 
 Supporting navigation:
 - [README](../README.md): exact PowerShell launch steps, private provider setup, current limits, and verification status.
+- [README tiếng Việt](../README.vi.md): Vietnamese installation, approved editing, verification and safety guidance.
 - [Contributor rules](../AGENTS.md): constraints for future implementation.
 - [Git exclusions](../.gitignore): secrets, generated output, and local runtime state.
 - [Change map](CHANGE-MAP.md): documents affected by a changed decision.
