@@ -1,5 +1,39 @@
 # Project changelog
 
+## Publication snapshot — replacement of latest GitHub commit
+
+The owner requested replacement of the latest commit, retaining its parent. The frozen publication selection includes FreeHand-style mode, its runtime dependencies and tests, and working private setup. Unintegrated `src/session.rs`, `src/extensions.rs` and their two suites remain local. The exported publication tree independently passed formatting, locked Clippy with warnings denied, 102 tests across nine suites, release build and executable help. The earlier 127-test result includes the 25 excluded session/extension tests; it is not the publication snapshot count. Existing published history and its previously authorized example local paths remain; no credentials, generated files, runtime state or reuse license were added. English and Vietnamese README additions describe the same shell approval/privacy limits. Branch replacement uses an exact old-HEAD force-with-lease, not an unconditional force push.
+
+## Local copy — FreeHand-style Rust mode
+
+Added opt-in `freehand` routing, a single approved native shell tool, context-only/model-authored compaction and a context-bytes/request/time meter. Normal chat remains default. Reused existing provider, host approvals, Windows Job runner and checked separate candidate rebuild. Native PowerShell passed after Bash failed MSYS initialization. No added crate or Python agent dependency. Shell has no sandbox, normal-source receipts/stale validation, automatic rollback, session resume or hot reload. Preserved unfinished local setup/extensions/session work. Repaired existing tool-batch fixture mismatch by prevalidating bounded batches and executing serially; duplicate IDs still fail before execution. Formatted the pre-existing unformatted batch test.
+
+Verification: 127 tests across 11 suites, Clippy with warnings denied and native release passed. New shell test observed missing-mode failure before implementation; timeout unknown-outcome test observed failure then passed after diagnostic repair. Both protocols cover approved context compaction. Live saved-provider FreeHand-style fixture `target/test-work/live-self-edit-1797005244707827300` completed exact approved read/edit/rebuild; candidate printed `MYHARNESS_SELF_EDIT_OK`. Normal mode fixture `target/test-work/live-self-edit-1797005267572197900` passed with exact source/receipt verification. Both verified unchanged saved provider and running harness hashes. Actual repository `/rebuild` passed and candidate A exposed `freehand` in help. No independent full security audit, automatic feature-generation guarantee, installation, commit or publication is claimed.
+
+## 2026-12-11 — Public visibility authorized and verified
+
+The owner explicitly requested public visibility and, after disclosure, approved retaining the existing history with its Windows user-folder name and local project paths. A read-only privacy scan covered both commits and 32 unique blobs; the path matches were confined to the initial README. The repository at https://github.com/baotran13244231-alt/myharness was changed to public. Fresh GitHub metadata reports PUBLIC, and anonymous repository/English README/Vietnamese README requests returned HTTP 200. Both anonymous README byte sequences match commit `dd038fa0e73a91602e183aa9fbc612240f18b5ac` exactly. Keys and the private provider file were not published. No project license was selected or granted.
+
+The owner also requested launch-only workspace YOLO, self-authored reloadable prompt skills/plugins and conversation-preserving candidate activation. These increments are being implemented and verified separately; public visibility does not establish their completion. The earlier optional `AGENTS.md` edit remains unchanged, and this request does not alter Hermes runtime safety controls or provider policy.
+
+Files: docs/CHANGELOG.md, docs/procedures/build-plan.md, docs/CHANGE-MAP.md (new acceptance contracts). No unfinished application source was pushed by the visibility change.
+
+## 2026-12-11 — Bilingual documentation for private GitHub publication
+
+The owner requested a professional GitHub commit with English and Vietnamese content. Added a complete Vietnamese README, language navigation and portable Windows build/provider instructions while retaining the detailed safety limits and evidence distinctions. The selected publication tree keeps the verified application source from initial commit `3c2d8c5`; unfinished first-use setup source, tests and planning edits remain local and are excluded. The completed plain-text scoped review is recorded below without changing historical receipts.
+
+Publication targets a private repository in the authenticated owner's account. Private provider configuration, keys, runtime data, binaries and test-work artifacts are excluded. No project license, public visibility, release asset, signing or CI result is implied. The exact committed tree will be checked separately from ongoing local work and read back from GitHub after pushing.
+
+Files: README.md, README.vi.md, docs/INDEX.md, docs/CHANGELOG.md. No application behavior changed in this documentation commit.
+
+## 2026-12-11 — Plain-text scoped review completed after retry
+
+After explicit renewed consent, the original independent reviewer completed the previously blocked full provider-baseline comparison. Removing only the conversational-style insertion reproduces the captured baseline; authorization, protocol and tool-policy instructions are unchanged. The reviewer also reran the two-protocol exact-Markdown-document regression: one passed, eight filtered, exit 0. The scoped verdict passed with no security concerns, logic errors or suggestions. The parent matched both current source hashes to the reviewed snapshot (`src/provider.rs`: `feec483a152a3fa09ca7756dacf724b25a9652fc10fbd05f780a44590d7b3e75`; `tests/agent.rs`: `4cb0ad498432361a7685a2eebba7d5637ecdc226c95587a8bec1140bbf60de8a`).
+
+This closes the comparison limitation recorded at the initial commit; it does not rewrite that historical receipt. Coverage is the plain-text instruction, affected request paths and regression, not the new first-use setup or a complete application audit. Style remains model guidance rather than a guaranteed Markdown filter. First-use setup is still being implemented and verified separately. No private configuration, credentials or Git history changed during this review.
+
+Files: docs/CHANGELOG.md. Reviewed source files were not modified by the retry.
+
 ## 2026-12-11 — Initial local commit authorization
 
 The owner requested a professional initial commit with English and Vietnamese descriptions. The snapshot includes the Rust application, lockfile, Windows build configuration, tests and canonical documentation. Private credentials, runtime state, generated binaries and test-work artifacts remain outside the commit. This authorization covers a local Git commit only, not a remote, push or public release.

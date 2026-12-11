@@ -2,6 +2,7 @@
 
 | Source | Affected files | Required action |
 | --- | --- | --- |
+| src/freehand.rs and opt-in shell/context mode | src/agent.rs, src/provider.rs, src/process.rs, src/main.rs, tests/freehand.rs, tests/live_self_edit.py, README.md, KB-001, QT-001, INDEX.md, CHANGELOG.md | Preserve normal default, exact host approval, single-shell protocol, context associations, reduced environment, timeouts and explicit lack of sandbox/receipts; distinguish live fixture execution from arbitrary self-improvement. |
 | KB-001 runtime/security design | QT-001, AGENTS.md, README.md | Align implementation gates and contributor boundaries. |
 | QT-001 milestone status | README.md, INDEX.md, CHANGELOG.md | Record verified progress without implying all gates passed. |
 | First vertical slice and provider transport | README.md, KB-001, QT-001, REF-001, CHANGELOG.md | Record the actual commands, dependency choice, safety boundary, and remaining live-provider gate. |
@@ -11,6 +12,10 @@
 | src/process.rs or src/main.rs build lifecycle | tests/cli.rs, tests/tools.rs, README.md, KB-001, QT-001, CHANGELOG.md | Recheck fixed gates, restricted environment, timeout/tree cleanup, and unchanged running candidates. |
 | src/ui.rs or interactive presentation in src/agent.rs | tests/chat_ui.rs, tests/agent.rs, tests/live_self_edit.py, src/main.rs help, README.md, AGENTS.md, KB-001, QT-001, INDEX.md, CHANGELOG.md | Keep input/role/status labels, multiline/control escaping, approvals, one-shot output and real terminal/live-driver compatibility aligned. |
 | Shared conversational style in src/provider.rs | tests/agent.rs, README.md, KB-001, QT-001, CHANGELOG.md | Verify both API instruction paths and preserve exact file contents/tool arguments; distinguish model style guidance from deterministic rendering. |
+| First-use setup in src/setup.rs and CLI/REPL startup | tests/setup.rs, src/main.rs help, README.md, KB-001, QT-001, INDEX.md, CHANGELOG.md | Verify manual private configuration, native hidden key input, no overwrite/inside-workspace secrets, first-use/redirected behavior, loader compatibility and separately exercised provider access. |
+| Launch-only YOLO authorization in src/tools.rs | CLI/agent integration, tests/support/yolo_state.rs, README.md, README.vi.md, KB-001, QT-001, CHANGELOG.md | Preserve default denial, canonical-workspace binding, exact edits/receipts and protected paths; distinguish preauthorized tools from bypassing validation/provider policy. |
+| Reloadable prompt skills/plugins in src/extensions.rs | Source allowlist, provider/agent integration, tests/extensions.rs, README.md, README.vi.md, KB-001, QT-001, INDEX.md, CHANGELOG.md | Verify discovery/authorization, bounded exact loading, malformed inputs/path escapes and next-request reload; do not call declarative guidance executable plugins. |
+| Conversation-preserving activation in src/session.rs | CLI/agent routing, candidate selection, tests/session.rs, native terminal checks, README.md, README.vi.md, KB-001, QT-001, CHANGELOG.md | Bind private checkpoints to workspace and successful candidates, preserve history/tool results, release the old worker, avoid replay and keep failed-activation recovery explicit. |
 | REF-001 library/platform findings | KB-001, QT-001, README.md | Repeat compatibility spike before changing dependency decisions. |
 | Project naming or paths | README.md, AGENTS.md, INDEX.md | Preserve user-supplied identifiers and repair navigation. |
 | Documentation membership | INDEX.md, CHANGELOG.md | Add/remove navigation entries in the same change. |

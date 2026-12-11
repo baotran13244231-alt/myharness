@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 
 mod agent;
 mod edits;
+mod freehand;
 mod process;
 mod provider;
+mod setup;
 mod tools;
 mod ui;
 
@@ -19,6 +21,8 @@ const HELP: &str = r#"myharness - a small Rust model harness
 USAGE:
   myharness                    interactive chat (same as myharness chat)
   myharness chat "prompt"       one response, without tools
+  myharness freehand            one approved native shell, model-managed context and meter
+  myharness setup               add a private provider locally (hidden key; no API request)
   myharness improve "goal"      save an improvement proposal
   myharness rebuild             check and build a separate candidate
   myharness --help
@@ -50,6 +54,12 @@ PROVIDER JSON:
   api_mode: responses or codex_responses (default) -> /responses
             chat_completions -> /chat/completions (non-streaming)
   base_url is the API root (often https://HOST/v1), not a full endpoint.
+  setup asks for root, model, protocol (default chat_completions), key and approval.
+  It never overwrites a config; store it outside the selected workspace.
+  Windows setup creates an owner/SYSTEM-only file; environment overrides still take priority.
+  Bare/chat offers setup only on a first-run native terminal without route overrides.
+  Never pipe real keys or paste them in chat/arguments; redirected setup is for synthetic tests.
+  Saving does not verify API credentials, model access or tool compatibility.
 
 SAFETY:
   Prompts and approved file contents go to the configured provider.
@@ -60,7 +70,13 @@ SAFETY:
   Existing files require an approved read before an approved exact edit.
   Edit/create writes save before/after receipts and use bounded staged replacement.
   Failed builds leave edited source in place and return diagnostics to the model.
-  Chat history is in memory only; arbitrary shell tools remain disabled.
+  Chat history is in memory only. Normal chat has no arbitrary shell.
+  freehand exposes one approved native shell: PowerShell on Windows, bash elsewhere.
+  Its commands are NOT confined to the workspace and can access private files/network.
+  Shell writes bypass source-tool receipts/stale checks; no automatic rollback.
+  Each shell/context action requires approval, even for context-only compaction.
+  The meter shows context bytes, requests and time, not token counts or API cost.
+  Timeouts bound commands, not a /rebuild sequence (per-Cargo timeout applies there).
 "#;
 
 fn main() {
@@ -77,6 +93,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
             print!("{HELP}");
             return Ok(());
         }
+        [command] if command == "setup" => setup::run()?,
+        [command] if command == "freehand" => agent::interactive_mode(true)?,
         [command, prompt] if command == "chat" => println!("{}", ask_model(prompt)?),
         [command] if command == "chat" => agent::interactive()?,
         [command, goal] if command == "improve" => write_proposal(goal)?,

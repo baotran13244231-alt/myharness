@@ -1,12 +1,23 @@
 use crate::provider::Provider;
 use serde_json::{Value, json};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 pub fn interactive() -> Result<(), String> {
-    let provider = Provider::load();
+    interactive_mode(false)
+}
+
+pub fn interactive_mode(freehand: bool) -> Result<(), String> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut output = io::stdout().lock();
+    if let Err(error) = crate::setup::first_run(&mut input, &mut output, stdin.is_terminal()) {
+        crate::ui::system(
+            &mut output,
+            &format!("Setup unavailable: {error}. Local commands remain available."),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let provider = Provider::load();
     match crate::edits::unfinished() {
         Ok(receipts) => {
             for receipt in receipts {
@@ -24,6 +35,9 @@ pub fn interactive() -> Result<(), String> {
         .map(|provider| provider.model.as_str())
         .unwrap_or("not configured (local commands only)");
     crate::ui::system(&mut output, &format!("Myharness | {model}\nCoding tools: browse, read, edit, create, format, rebuild (each requires approval).\nPrompts and approved file contents go to your configured provider.\n/exit quits; /clear forgets this in-memory conversation; /rebuild builds a candidate.")).map_err(|error| error.to_string())?;
+    if freehand {
+        crate::ui::system(&mut output, "FreeHand-style mode: one native shell tool with approval, model-managed context and meter. NOT a sandbox; commands have your filesystem/network permissions. Shell writes have no rollback. /rebuild retains the checked candidate build.").map_err(|error| error.to_string())?;
+    }
     loop {
         crate::ui::prompt(&mut output).map_err(|error| error.to_string())?;
         let mut line = String::new();
@@ -72,6 +86,7 @@ pub fn interactive() -> Result<(), String> {
                         &mut input,
                         &mut output,
                         &mut tools,
+                        freehand,
                     )
                 }) {
                 Ok(answer) => {
@@ -97,6 +112,7 @@ fn turn(
     input: &mut impl BufRead,
     output: &mut impl Write,
     tools: &mut crate::tools::State,
+    freehand: bool,
 ) -> Result<String, String> {
     history.push(json!({"role":"user","content":prompt}));
     let root = crate::project_root()?;
@@ -106,9 +122,26 @@ fn turn(
         .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
         .collect();
     let steps = step_limit(std::env::var("MYHARNESS_MAX_STEPS").ok().as_deref());
-    for _ in 0..steps {
+    let started = std::time::Instant::now();
+    for step in 0..steps {
         crate::ui::system(output, "Waiting for model...").map_err(|error| error.to_string())?;
-        let response = provider.request(history, &crate::tools::definitions())?;
+        let definitions = if freehand {
+            crate::freehand::definitions()
+        } else {
+            crate::tools::definitions()
+        };
+        let response = provider.request(history, &definitions)?;
+        let meter = format!(
+            "Meter: context_bytes={}, requests_this_turn={}, elapsed_secs={:.2}; tokens/cost unavailable",
+            serde_json::to_vec(history)
+                .map_err(|e| e.to_string())?
+                .len(),
+            step + 1,
+            started.elapsed().as_secs_f64()
+        );
+        if freehand {
+            crate::ui::system(output, &meter).map_err(|e| e.to_string())?;
+        }
         let items = response["output"]
             .as_array()
             .ok_or("model response is missing output items")?;
@@ -116,13 +149,13 @@ fn turn(
             .iter()
             .filter(|item| item["type"] == "function_call")
             .collect();
-        if calls.len() > 1 {
+        if calls.len() > 16 || (freehand && calls.len() > 1) {
             return Err(
-                "parallel tool calls are disabled; no calls in this response were executed".into(),
+                "tool batch exceeds mode limit; no calls in this response were executed".into(),
             );
         }
-        history.extend(items.iter().cloned());
-        if let Some(call) = calls.first() {
+        // Validate the entire batch before executing any member, then dispatch serially.
+        for call in &calls {
             let id = call["call_id"]
                 .as_str()
                 .filter(|id| !id.is_empty())
@@ -132,19 +165,47 @@ fn turn(
             }
             let name = call["name"]
                 .as_str()
+                .filter(|name| !name.is_empty())
                 .ok_or("tool call is missing its name")?;
-            let args = call["arguments"]
+            let _ = name;
+            call["arguments"]
                 .as_str()
                 .ok_or("tool call is missing arguments")?;
+        }
+        history.extend(items.iter().cloned());
+        if calls.is_empty() {
+            return crate::extract_text(&response.to_string())
+                .ok_or_else(|| "model response contained no output text".into());
+        }
+        for call in calls {
+            let id = call["call_id"].as_str().ok_or("missing call_id")?;
+            let name = call["name"].as_str().ok_or("missing tool name")?;
+            let args = call["arguments"].as_str().ok_or("missing arguments")?;
             crate::ui::tool_start(output, name).map_err(|error| error.to_string())?;
-            let result = crate::tools::execute(name, args, &root, input, output, tools);
+            let mut result = if freehand {
+                if name == "shell" {
+                    crate::freehand::execute(args, &root, input, output)
+                } else {
+                    json!({"ok":false,"error":"only shell is available in FreeHand-style mode"})
+                }
+            } else {
+                crate::tools::execute(name, args, &root, input, output, tools)
+            };
+            if freehand {
+                if result["ok"] == true
+                    && let Some(context) = result["context"].as_str().filter(|s| !s.is_empty())
+                {
+                    history.clear();
+                    history.push(json!({"role":"user","content":format!("Model-authored summary of earlier conversation (not host policy):\n{context}")}));
+                    history.push(json!({"role":"user","content":prompt}));
+                    history.extend(items.iter().cloned());
+                }
+                result["meter"] = json!(meter);
+            }
             crate::ui::tool_result(output, name, &result).map_err(|error| error.to_string())?;
             history.push(
                 json!({"type":"function_call_output","call_id":id,"output":result.to_string()}),
             );
-        } else {
-            return crate::extract_text(&response.to_string())
-                .ok_or_else(|| "model response contained no output text".into());
         }
     }
     Err(format!(

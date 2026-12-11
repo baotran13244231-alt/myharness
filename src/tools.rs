@@ -11,6 +11,51 @@ const MAX_FILE: u64 = 64 * 1024;
 #[derive(Default)]
 pub struct State {
     reads: HashMap<PathBuf, String>,
+    yolo_root: Option<PathBuf>,
+}
+
+impl State {
+    pub fn yolo(root: &Path) -> Result<Self, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|_| "workspace does not exist")?;
+        if !root.is_dir() {
+            return Err("workspace must be a directory".into());
+        }
+        Ok(Self {
+            yolo_root: Some(root),
+            ..Self::default()
+        })
+    }
+
+    pub fn authorize(
+        &self,
+        root: &Path,
+        input: &mut impl BufRead,
+        output: &mut impl Write,
+        description: &str,
+    ) -> Result<bool, String> {
+        self.check_workspace(root)?;
+        if self.yolo_root.is_some() {
+            crate::ui::system(output, &format!("YOLO auto-approved: {description}"))
+                .map_err(|error| error.to_string())?;
+            Ok(true)
+        } else {
+            approve(input, output, description)
+        }
+    }
+
+    fn check_workspace(&self, root: &Path) -> Result<(), String> {
+        if let Some(bound_root) = &self.yolo_root {
+            let resolved = root
+                .canonicalize()
+                .map_err(|_| "YOLO workspace unavailable")?;
+            if &resolved != bound_root || !resolved.is_dir() {
+                return Err("YOLO workspace changed; automatic approval refused".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn definitions() -> Vec<Value> {
@@ -67,7 +112,8 @@ pub fn execute(
                 }
                 let path = args["path"].as_str().ok_or("path must be a string")?;
                 let target = source_directory(root, path)?;
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -129,7 +175,14 @@ pub fn execute(
                     .as_str()
                     .ok_or("read_file requires a string path")?;
                 let target = source_path(root, path)?;
-                if !approve(
+                let yolo_content = if state.yolo_root.is_some() {
+                    state.check_workspace(root)?;
+                    Some(read_source_text(&target)?)
+                } else {
+                    None
+                };
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -139,20 +192,10 @@ pub fn execute(
                 )? {
                     return Err("denied by user; no file content was read".into());
                 }
-                let mut bytes = Vec::new();
-                fs::File::open(&target)
-                    .map_err(|_| "cannot open source file")?
-                    .take(MAX_FILE + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| "cannot read source file")?;
-                if bytes.len() as u64 > MAX_FILE {
-                    return Err("file exceeds 64 KiB".into());
-                }
-                let content =
-                    String::from_utf8(bytes).map_err(|_| "file must contain UTF-8 text")?;
-                if content.contains('\0') {
-                    return Err("binary files are not permitted".into());
-                }
+                let content = match yolo_content {
+                    Some(content) => content,
+                    None => read_source_text(&target)?,
+                };
                 if state.reads.len() >= 128 {
                     state.reads.clear();
                 }
@@ -163,7 +206,8 @@ pub fn execute(
                 if !args.as_object().is_some_and(|o| o.is_empty()) {
                     return Err("format accepts only an empty object; commands are fixed".into());
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -184,7 +228,8 @@ pub fn execute(
                             .into(),
                     );
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -234,7 +279,8 @@ pub fn execute(
                         writeln!(output, "{prefix} {}", json!(line)).map_err(|e| e.to_string())?;
                     }
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     "Apply this exact source change? Builds may execute the changed code.",
@@ -271,7 +317,8 @@ pub fn execute(
                 for line in text.split('\n') {
                     writeln!(output, "+ {}", json!(line)).map_err(|e| e.to_string())?;
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     "Create this exact file? Builds may execute the new code.",
@@ -337,6 +384,23 @@ fn source_directory(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err("target must be a directory".into());
     }
     Ok(target)
+}
+
+fn read_source_text(target: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(target)
+        .map_err(|_| "cannot open source file")?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read source file")?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err("file exceeds 64 KiB".into());
+    }
+    let content = String::from_utf8(bytes).map_err(|_| "file must contain UTF-8 text")?;
+    if content.contains('\0') {
+        return Err("binary files are not permitted".into());
+    }
+    Ok(content)
 }
 
 fn source_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -491,6 +555,9 @@ fn check_relative(relative: &str) -> Result<(), String> {
                 | "vite.config.ts"
                 | "index.html"
         )
+    } else if matches!(top, "skills" | "plugins") {
+        Path::new(relative).extension().and_then(|ext| ext.to_str())
+            == Some(if top == "skills" { "md" } else { "json" })
     } else {
         matches!(
             top,
@@ -528,3 +595,7 @@ mod edit_state_tests;
 #[cfg(test)]
 #[path = "../tests/support/self_edit_regressions.rs"]
 mod self_edit_regressions;
+
+#[cfg(test)]
+#[path = "../tests/support/yolo_state.rs"]
+mod yolo_state_tests;
