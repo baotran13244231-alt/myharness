@@ -29,7 +29,7 @@ fn approved_chat_edit_changes_source_and_returns_a_real_result() {
     let record: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
     assert_eq!(record["before"], before);
     assert_eq!(record["after"], before.replace("before", "after"));
-    assert!(receipt.starts_with(root.join("edit-state")));
+    assert!(receipt.starts_with(root.with_extension("edit-state")));
     assert_eq!(
         fs::read_to_string(root.join("src/main.rs")).unwrap(),
         before.replace("before", "after")
@@ -37,7 +37,8 @@ fn approved_chat_edit_changes_source_and_returns_a_real_result() {
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("Apply edit:"), "{stdout}");
     assert!(stdout.contains("before") && stdout.contains("after"));
-    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(root.with_extension("edit-state")).ok();
 }
 
 #[test]
@@ -66,24 +67,26 @@ fn chat_can_create_ui_source_but_cannot_overwrite_it() {
         fs::read_to_string(root.join("gui/index.html")).unwrap(),
         "<h1>Myharness</h1>\n"
     );
-    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn restart_warns_about_unfinished_edits_and_never_replays_them() {
     let root = support::fixture("edit-restart");
     let before = fs::read(root.join("src/main.rs")).unwrap();
-    fs::create_dir_all(root.join("edit-state")).unwrap();
+    let state_dir = root.with_extension("edit-state");
+    fs::create_dir_all(&state_dir).unwrap();
     fs::write(
-        root.join("edit-state/interrupted.pending.json"),
+        state_dir.join("interrupted.pending.json"),
         json!({"path":"src/main.rs","before":"fn main() {}\n","after":"corrupted"}).to_string(),
     )
     .unwrap();
     let result = chat(&root, "http://127.0.0.1:1/v1", "/exit\n");
     assert!(String::from_utf8_lossy(&result.stdout).contains("Unfinished edit receipt"));
     assert_eq!(fs::read(root.join("src/main.rs")).unwrap(), before);
-    assert!(root.join("edit-state/interrupted.pending.json").exists());
+    assert!(state_dir.join("interrupted.pending.json").exists());
     fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(state_dir).unwrap();
 }
 
 #[test]

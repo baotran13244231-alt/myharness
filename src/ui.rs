@@ -47,7 +47,7 @@ pub fn system(output: &mut impl Write, text: &str) -> io::Result<()> {
     output.flush()
 }
 
-fn visible(text: &str) -> String {
+pub fn visible(text: &str) -> String {
     let mut result = String::new();
     for character in text.replace("\r\n", "\n").chars() {
         if (character.is_control() && character != '\n' && character != '\t')

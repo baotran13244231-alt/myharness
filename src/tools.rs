@@ -4,13 +4,202 @@ use std::{
     fs,
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const MAX_FILE: u64 = 64 * 1024;
+const MAX_PLAN_CHANGES: usize = 16;
+
+#[derive(Clone)]
+struct PlannedChange {
+    path: String,
+    operation: String,
+    old_text: Option<String>,
+    new_text: Option<String>,
+    fingerprint: String,
+}
+
+#[derive(Clone)]
+struct ChangePlan {
+    changes: Vec<PlannedChange>,
+    tests: Vec<String>,
+}
 
 #[derive(Default)]
 pub struct State {
     reads: HashMap<PathBuf, String>,
+    yolo_root: Option<PathBuf>,
+    plan: Option<ChangePlan>,
+    budget: Budget,
+    mutation_blocked: bool,
+}
+
+#[derive(Clone)]
+pub struct Budget {
+    max_files: usize,
+    max_bytes: usize,
+    max_lines: usize,
+    max_commands: usize,
+    max_seconds: u64,
+    used_files: usize,
+    used_bytes: usize,
+    used_lines: usize,
+    used_commands: usize,
+    started: Instant,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            max_files: env_limit("MYHARNESS_MAX_TURN_FILES", 64),
+            max_bytes: env_limit("MYHARNESS_MAX_TURN_BYTES", 256 * 1024),
+            max_lines: env_limit("MYHARNESS_MAX_TURN_LINES", 20_000),
+            max_commands: env_limit("MYHARNESS_MAX_TURN_COMMANDS", 8),
+            max_seconds: env_limit("MYHARNESS_MAX_TURN_SECONDS", 900) as u64,
+            used_files: 0,
+            used_bytes: 0,
+            used_lines: 0,
+            used_commands: 0,
+            started: Instant::now(),
+        }
+    }
+}
+
+fn env_limit(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+impl Budget {
+    fn reset(&mut self) {
+        self.used_files = 0;
+        self.used_bytes = 0;
+        self.used_lines = 0;
+        self.used_commands = 0;
+        self.started = Instant::now();
+    }
+
+    fn ensure_time(&self) -> Result<(), String> {
+        if self.started.elapsed() > Duration::from_secs(self.max_seconds) {
+            Err(format!(
+                "turn time budget exceeded: {} seconds",
+                self.max_seconds
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Instant {
+        self.started + Duration::from_secs(self.max_seconds)
+    }
+
+    fn reserve_content(&mut self, path: &str, text: &str) -> Result<(), String> {
+        self.ensure_time()?;
+        let bytes = text.len();
+        let lines = text.lines().count().max(1);
+        if self.used_files + 1 > self.max_files
+            || self.used_bytes.saturating_add(bytes) > self.max_bytes
+            || self.used_lines.saturating_add(lines) > self.max_lines
+        {
+            return Err(format!(
+                "turn budget exceeded for file {path}; files {}/{}, bytes {}/{}, lines {}/{}",
+                self.used_files,
+                self.max_files,
+                self.used_bytes,
+                self.max_bytes,
+                self.used_lines,
+                self.max_lines
+            ));
+        }
+        self.used_files += 1;
+        self.used_bytes += bytes;
+        self.used_lines += lines;
+        Ok(())
+    }
+
+    fn reserve_commands(&mut self, count: usize) -> Result<(), String> {
+        self.ensure_time()?;
+        if self.used_commands.saturating_add(count) > self.max_commands {
+            return Err(format!(
+                "turn command budget exceeded: {}/{}",
+                self.used_commands, self.max_commands
+            ));
+        }
+        self.used_commands += count;
+        Ok(())
+    }
+}
+
+impl State {
+    pub fn yolo(root: &Path) -> Result<Self, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|_| "workspace does not exist")?;
+        if !root.is_dir() {
+            return Err("workspace must be a directory".into());
+        }
+        Ok(Self {
+            yolo_root: Some(root),
+            ..Self::default()
+        })
+    }
+
+    pub fn begin_turn(&mut self) {
+        self.budget.reset();
+        self.plan = None;
+    }
+
+    pub(crate) fn ensure_time(&self) -> Result<(), String> {
+        self.budget.ensure_time()
+    }
+
+    pub(crate) fn deadline(&self) -> Instant {
+        self.budget.deadline()
+    }
+
+    pub fn authorize(
+        &self,
+        root: &Path,
+        input: &mut impl BufRead,
+        output: &mut impl Write,
+        description: &str,
+    ) -> Result<bool, String> {
+        self.check_workspace(root)?;
+        if self.yolo_root.is_some() {
+            crate::ui::system(output, &format!("YOLO auto-approved: {description}"))
+                .map_err(|error| error.to_string())?;
+            Ok(true)
+        } else {
+            approve(input, output, description)
+        }
+    }
+
+    pub fn authorize_egress(
+        &self,
+        root: &Path,
+        input: &mut impl BufRead,
+        output: &mut impl Write,
+        description: &str,
+    ) -> Result<bool, String> {
+        self.check_workspace(root)?;
+        approve(input, output, description)
+    }
+
+    fn check_workspace(&self, root: &Path) -> Result<(), String> {
+        if let Some(bound_root) = &self.yolo_root {
+            let resolved = root
+                .canonicalize()
+                .map_err(|_| "YOLO workspace unavailable")?;
+            if &resolved != bound_root || !resolved.is_dir() {
+                return Err("YOLO workspace changed; automatic approval refused".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn definitions() -> Vec<Value> {
@@ -20,6 +209,11 @@ pub fn definitions() -> Vec<Value> {
             "description":"Read one approved UTF-8 source/document file within the selected workspace; the host asks before sending its content to the provider.",
             "strict":true,
             "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}
+        }),
+        json!({
+            "type":"function", "name":"plan_changes", "strict":true,
+            "description":"Preview and approve a bounded multi-file change plan before applying it. Include every target path, operation (edit or create), exact old/new text or content, optional expected_fingerprint, and tests. The plan is guidance for the host and does not make files change by itself.",
+            "parameters":{"type":"object","properties":{"summary":{"type":"string"},"changes":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"operation":{"type":"string","enum":["edit","create"]},"old_text":{"type":"string"},"new_text":{"type":"string"},"content":{"type":"string"},"expected_fingerprint":{"type":"string"}},"required":["path","operation"],"additionalProperties":false}},"tests":{"type":"array","items":{"type":"string"}}},"required":["summary","changes","tests"],"additionalProperties":false}
         }),
         json!({
             "type":"function", "name":"edit_file", "strict":true,
@@ -58,16 +252,162 @@ pub fn execute(
     state: &mut State,
 ) -> Value {
     let result = (|| -> Result<Value, String> {
+        if state.mutation_blocked
+            && matches!(
+                name,
+                "plan_changes" | "edit_file" | "create_file" | "format" | "rebuild"
+            )
+        {
+            return Err("mutation blocked after an edit receipt had an unknown outcome; inspect the pending receipt and use /clear or restart before writing again".into());
+        }
+        state.budget.ensure_time()?;
         let args: Value =
             serde_json::from_str(arguments).map_err(|_| "invalid tool arguments JSON")?;
         match name {
+            "plan_changes" => {
+                let object = args.as_object().ok_or("tool arguments must be an object")?;
+                if object.len() != 3 {
+                    return Err("plan_changes requires summary, changes and tests".into());
+                }
+                let summary = args["summary"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or("summary must be nonempty text")?;
+                let entries = args["changes"]
+                    .as_array()
+                    .ok_or("changes must be an array")?;
+                if entries.is_empty() || entries.len() > MAX_PLAN_CHANGES {
+                    return Err(format!("changes must contain 1-{MAX_PLAN_CHANGES} entries"));
+                }
+                let mut seen = std::collections::HashSet::new();
+                let tests = args["tests"]
+                    .as_array()
+                    .ok_or("tests must be an array")?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .filter(|text| !text.trim().is_empty())
+                            .map(str::to_owned)
+                            .ok_or("tests must contain nonempty strings")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut changes = Vec::new();
+                for item in entries {
+                    let path = item["path"].as_str().ok_or("planned path must be text")?;
+                    let operation = item["operation"]
+                        .as_str()
+                        .ok_or("planned operation must be text")?;
+                    let normalized_path = if cfg!(windows) {
+                        path.replace('\\', "/").to_ascii_lowercase()
+                    } else {
+                        path.replace('\\', "/")
+                    };
+                    if !seen.insert((normalized_path, operation.to_owned())) {
+                        return Err(
+                            "plan_changes cannot contain duplicate path and operation entries"
+                                .into(),
+                        );
+                    }
+                    let fingerprint;
+                    let old_text;
+                    let new_text;
+                    match operation {
+                        "edit" => {
+                            let target = source_path(root, path)?;
+                            let before = state
+                                .reads
+                                .get(&target)
+                                .ok_or("read_file approval is required before planning an edit")?;
+                            if fs::read(&target).map_err(|_| "cannot recheck planned source")?
+                                != before.as_bytes()
+                            {
+                                return Err("stale source; read_file again before planning".into());
+                            }
+                            let old = item["old_text"]
+                                .as_str()
+                                .filter(|value| !value.is_empty())
+                                .ok_or("planned edit needs nonempty old_text")?;
+                            let new = item["new_text"]
+                                .as_str()
+                                .ok_or("planned edit needs new_text")?;
+                            if before.find(old).is_none() || before.find(old) != before.rfind(old) {
+                                return Err("planned old_text must match exactly once".into());
+                            }
+                            fingerprint = fingerprint_text(before);
+                            old_text = Some(old.to_owned());
+                            new_text = Some(new.to_owned());
+                            if item["expected_fingerprint"]
+                                .as_str()
+                                .is_some_and(|expected| expected != fingerprint)
+                            {
+                                return Err(
+                                    "planned fingerprint does not match the approved read".into()
+                                );
+                            }
+                        }
+                        "create" => {
+                            let target = new_source_path(root, path)?;
+                            let content = item["content"]
+                                .as_str()
+                                .ok_or("planned creation needs content")?;
+                            if content.len() as u64 > MAX_FILE || content.contains('\0') {
+                                return Err(
+                                    "planned content must be valid text within 64 KiB".into()
+                                );
+                            }
+                            fingerprint = "absent".into();
+                            old_text = None;
+                            new_text = Some(content.to_owned());
+                            let _ = target;
+                        }
+                        _ => return Err("planned operation must be edit or create".into()),
+                    }
+                    changes.push(PlannedChange {
+                        path: path.to_owned(),
+                        operation: operation.to_owned(),
+                        old_text,
+                        new_text,
+                        fingerprint,
+                    });
+                }
+                writeln!(output, "\nChange plan: {}", json!(summary))
+                    .map_err(|error| error.to_string())?;
+                for change in &changes {
+                    writeln!(output, "- {} {}", change.operation, json!(change.path))
+                        .map_err(|error| error.to_string())?;
+                    if let (Some(old), Some(new)) = (&change.old_text, &change.new_text) {
+                        for line in old.lines() {
+                            writeln!(output, "  - {}", json!(line))
+                                .map_err(|error| error.to_string())?;
+                        }
+                        for line in new.lines() {
+                            writeln!(output, "  + {}", json!(line))
+                                .map_err(|error| error.to_string())?;
+                        }
+                    }
+                }
+                if !tests.is_empty() {
+                    writeln!(output, "Tests after the plan: {}", json!(tests))
+                        .map_err(|error| error.to_string())?;
+                }
+                if !state.authorize(root, input, output, "Approve this complete change plan? Each file will still be checked for stale content before it is written.")? {
+                    return Err("denied by user; no change plan was stored".into());
+                }
+                let id = format!("plan-{}", crate::timestamp());
+                state.plan = Some(ChangePlan { changes, tests });
+                Ok(
+                    json!({"ok":true,"plan_id":id,"changes":entries.len(),"tests":state.plan.as_ref().map(|plan| plan.tests.clone()).unwrap_or_default()}),
+                )
+            }
             "list_files" => {
                 if !args.as_object().is_some_and(|o| o.len() == 1) {
                     return Err("list_files requires exactly path".into());
                 }
                 let path = args["path"].as_str().ok_or("path must be a string")?;
                 let target = source_directory(root, path)?;
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -129,7 +469,14 @@ pub fn execute(
                     .as_str()
                     .ok_or("read_file requires a string path")?;
                 let target = source_path(root, path)?;
-                if !approve(
+                let yolo_content = if state.yolo_root.is_some() {
+                    state.check_workspace(root)?;
+                    Some(read_source_text(&target)?)
+                } else {
+                    None
+                };
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -139,20 +486,11 @@ pub fn execute(
                 )? {
                     return Err("denied by user; no file content was read".into());
                 }
-                let mut bytes = Vec::new();
-                fs::File::open(&target)
-                    .map_err(|_| "cannot open source file")?
-                    .take(MAX_FILE + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| "cannot read source file")?;
-                if bytes.len() as u64 > MAX_FILE {
-                    return Err("file exceeds 64 KiB".into());
-                }
-                let content =
-                    String::from_utf8(bytes).map_err(|_| "file must contain UTF-8 text")?;
-                if content.contains('\0') {
-                    return Err("binary files are not permitted".into());
-                }
+                let content = match yolo_content {
+                    Some(content) => content,
+                    None => read_source_text(&target)?,
+                };
+                state.budget.reserve_content(path, &content)?;
                 if state.reads.len() >= 128 {
                     state.reads.clear();
                 }
@@ -163,7 +501,8 @@ pub fn execute(
                 if !args.as_object().is_some_and(|o| o.is_empty()) {
                     return Err("format accepts only an empty object; commands are fixed".into());
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
@@ -173,8 +512,10 @@ pub fn execute(
                 )? {
                     return Err("denied by user; no formatter was started".into());
                 }
+                state.budget.reserve_commands(1)?;
                 state.reads.clear();
-                crate::run_cargo(root, &["fmt"])?;
+                crate::run_cargo_with_deadline(root, &["fmt"], Some(state.budget.deadline()))?;
+                state.budget.ensure_time()?;
                 Ok(json!({"ok":true,"formatted":true,"requires_rebuild":true}))
             }
             "rebuild" => {
@@ -184,18 +525,25 @@ pub fn execute(
                             .into(),
                     );
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     &format!(
-                        "Rebuild workspace: {}\nRun: cargo fmt -- --check -> cargo clippy --all-targets -- -D warnings -> cargo test -> cargo build --release (separate candidate).\nCargo runs trusted repository build scripts; this is NOT a sandbox.",
+                        "Rebuild workspace: {}\nRun: cargo fmt -- --check -> cargo clippy --locked --all-targets -- -D warnings -> cargo test --locked --all-targets -> cargo build --locked --release (separate candidate).\nCargo runs trusted repository build scripts; this is NOT a sandbox.",
                         root.display()
                     ),
                 )? {
                     return Err("denied by user; no build process was started".into());
                 }
-                let candidate = crate::rebuild_at(root)?;
-                Ok(json!({"ok":true,"candidate":candidate,"running_executable_replaced":false}))
+                state.budget.reserve_commands(4)?;
+                let candidate =
+                    crate::rebuild_at_with_deadline(root, Some(state.budget.deadline()))?;
+                state.budget.ensure_time()?;
+                let health = crate::health::receipt_path(&candidate)?;
+                Ok(
+                    json!({"ok":true,"candidate":candidate,"health":health,"running_executable_replaced":false}),
+                )
             }
             "edit_file" => {
                 let object = args.as_object().ok_or("tool arguments must be an object")?;
@@ -227,6 +575,20 @@ pub fn execute(
                 if after == before || after.len() as u64 > MAX_FILE || after.contains('\0') {
                     return Err("edit must change valid text within 64 KiB".into());
                 }
+                state.budget.reserve_content(path, &after)?;
+                if let Some(plan) = &state.plan {
+                    let planned = plan
+                        .changes
+                        .iter()
+                        .find(|change| change.path == path && change.operation == "edit");
+                    if planned.is_none_or(|change| {
+                        change.old_text.as_deref() != Some(old)
+                            || change.new_text.as_deref() != Some(new)
+                            || change.fingerprint != fingerprint_text(&before)
+                    }) {
+                        return Err("edit does not match the approved change plan".into());
+                    }
+                }
                 writeln!(output, "\nApply edit: {}", target.display())
                     .map_err(|e| e.to_string())?;
                 for (prefix, text) in [("-", old), ("+", new)] {
@@ -234,7 +596,8 @@ pub fn execute(
                         writeln!(output, "{prefix} {}", json!(line)).map_err(|e| e.to_string())?;
                     }
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     "Apply this exact source change? Builds may execute the changed code.",
@@ -251,7 +614,8 @@ pub fn execute(
                     .map_err(|e| e.to_string())?;
                 replace_file(&target, &after, false)?;
                 state.reads.remove(&target);
-                let receipt = crate::edits::complete(&receipt)?;
+                let receipt = complete_receipt(state, &receipt)?;
+                consume_plan(state, path, "edit");
                 Ok(
                     json!({"ok":true,"path":path,"bytes_written":after.len(),"receipt":receipt,"requires_rebuild":true}),
                 )
@@ -265,18 +629,29 @@ pub fn execute(
                 if text.len() as u64 > MAX_FILE || text.contains('\0') {
                     return Err("content must be text within 64 KiB".into());
                 }
+                state.budget.reserve_content(path, text)?;
                 let target = new_source_path(root, path)?;
                 writeln!(output, "\nCreate file: {}", target.display())
                     .map_err(|e| e.to_string())?;
                 for line in text.split('\n') {
                     writeln!(output, "+ {}", json!(line)).map_err(|e| e.to_string())?;
                 }
-                if !approve(
+                if !state.authorize(
+                    root,
                     input,
                     output,
                     "Create this exact file? Builds may execute the new code.",
                 )? {
                     return Err("denied by user; no file or directory was created".into());
+                }
+                if let Some(plan) = &state.plan {
+                    let planned = plan
+                        .changes
+                        .iter()
+                        .find(|change| change.path == path && change.operation == "create");
+                    if planned.is_none_or(|change| change.new_text.as_deref() != Some(text)) {
+                        return Err("creation does not match the approved change plan".into());
+                    }
                 }
                 if new_source_path(root, path)? != target {
                     return Err("target changed after approval".into());
@@ -287,7 +662,8 @@ pub fn execute(
                 fs::create_dir_all(target.parent().ok_or("missing parent")?)
                     .map_err(|_| "cannot create source directory")?;
                 replace_file(&target, text, true)?;
-                let receipt = crate::edits::complete(&receipt)?;
+                let receipt = complete_receipt(state, &receipt)?;
+                consume_plan(state, path, "create");
                 Ok(
                     json!({"ok":true,"path":path,"bytes_written":text.len(),"receipt":receipt,"requires_rebuild":true}),
                 )
@@ -316,9 +692,46 @@ pub fn approve(
     ))
 }
 
+fn consume_plan(state: &mut State, path: &str, operation: &str) {
+    if let Some(plan) = state.plan.as_mut() {
+        plan.changes
+            .retain(|change| !(change.path == path && change.operation == operation));
+        if plan.changes.is_empty() {
+            state.plan = None;
+        }
+    }
+}
+
+fn complete_receipt(state: &mut State, receipt: &Path) -> Result<PathBuf, String> {
+    match crate::edits::complete(receipt) {
+        Ok(receipt) => Ok(receipt),
+        Err(error) => {
+            state.mutation_blocked = true;
+            Err(error)
+        }
+    }
+}
+
+fn fingerprint_text(text: &str) -> String {
+    let mut hash = 1469598103934665603u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    format!("{hash:016x}")
+}
+
 fn source_directory(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let check_directory = |path: &str| {
+        let extension = match path.split(['/', '\\']).next() {
+            Some("skills") => "md",
+            Some("plugins") => "json",
+            _ => "rs",
+        };
+        check_relative(&format!("{path}/browse.{extension}"))
+    };
     if relative != "." {
-        check_relative(&format!("{relative}/browse.rs"))?;
+        check_directory(relative)?;
     }
     let canonical_root = root
         .canonicalize()
@@ -331,12 +744,29 @@ fn source_directory(root: &Path, relative: &str) -> Result<PathBuf, String> {
         .strip_prefix(&canonical_root)
         .map_err(|_| "directory escapes workspace")?;
     if !confined.as_os_str().is_empty() {
-        check_relative(&format!("{}/browse.rs", confined.to_string_lossy()))?;
+        check_directory(&confined.to_string_lossy())?;
     }
     if !target.is_dir() {
         return Err("target must be a directory".into());
     }
     Ok(target)
+}
+
+fn read_source_text(target: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(target)
+        .map_err(|_| "cannot open source file")?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read source file")?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err("file exceeds 64 KiB".into());
+    }
+    let content = String::from_utf8(bytes).map_err(|_| "file must contain UTF-8 text")?;
+    if content.contains('\0') {
+        return Err("binary files are not permitted".into());
+    }
+    Ok(content)
 }
 
 fn source_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -491,6 +921,9 @@ fn check_relative(relative: &str) -> Result<(), String> {
                 | "vite.config.ts"
                 | "index.html"
         )
+    } else if matches!(top, "skills" | "plugins") {
+        Path::new(relative).extension().and_then(|ext| ext.to_str())
+            == Some(if top == "skills" { "md" } else { "json" })
     } else {
         matches!(
             top,
@@ -528,3 +961,133 @@ mod edit_state_tests;
 #[cfg(test)]
 #[path = "../tests/support/self_edit_regressions.rs"]
 mod self_edit_regressions;
+
+#[cfg(test)]
+#[path = "../tests/support/yolo_state.rs"]
+mod yolo_state_tests;
+
+#[cfg(test)]
+mod budget_tests {
+    use super::{Budget, State, complete_receipt, execute};
+    use serde_json::json;
+    use std::{
+        fs,
+        io::Cursor,
+        path::Path,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn aggregate_budget_stops_before_a_second_file() {
+        let mut budget = Budget {
+            max_files: 1,
+            max_bytes: 32,
+            max_lines: 4,
+            max_commands: 1,
+            max_seconds: 60,
+            used_files: 0,
+            used_bytes: 0,
+            used_lines: 0,
+            used_commands: 0,
+            started: Instant::now(),
+        };
+        budget.reserve_content("a.rs", "fn main() {}").unwrap();
+        assert!(budget.reserve_content("b.rs", "fn main() {}").is_err());
+    }
+
+    #[test]
+    fn provider_and_build_deadlines_are_derived_from_turn_budget() {
+        let budget = Budget {
+            max_files: 1,
+            max_bytes: 32,
+            max_lines: 4,
+            max_commands: 1,
+            max_seconds: 1,
+            used_files: 0,
+            used_bytes: 0,
+            used_lines: 0,
+            used_commands: 0,
+            started: Instant::now(),
+        };
+        let remaining = budget.deadline().saturating_duration_since(Instant::now());
+        assert!(remaining <= Duration::from_secs(1));
+        assert!(remaining > Duration::ZERO);
+    }
+
+    #[test]
+    fn receipt_finalization_failure_blocks_follow_up_mutations() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/test-work/unknown-receipt-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let mut state = State::default();
+        let missing_receipt = root.join("missing").join("write.pending.json");
+        assert!(complete_receipt(&mut state, &missing_receipt).is_err());
+        let mut input = Cursor::new(b"y\n".as_slice());
+        let mut output = Vec::new();
+        let result = execute(
+            "create_file",
+            &json!({"path":"src/blocked.rs","content":"fn main() {}\n"}).to_string(),
+            &root,
+            &mut input,
+            &mut output,
+            &mut state,
+        );
+        assert_eq!(result["ok"], false);
+        assert!(
+            result["error"]
+                .as_str()
+                .unwrap()
+                .contains("mutation blocked")
+        );
+        assert!(!root.join("src/blocked.rs").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::{State, execute};
+    use serde_json::json;
+    use std::{fs, io::Cursor, path::Path};
+
+    #[test]
+    fn duplicate_plan_entries_are_rejected_before_approval() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/test-work/duplicate-plan-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let mut state = State::yolo(&root).unwrap();
+        let mut input = Cursor::new(Vec::<u8>::new());
+        let mut output = Vec::new();
+        let result = execute(
+            "plan_changes",
+            &json!({
+                "summary": "duplicate",
+                "changes": [
+                    {"path": "src/generated.rs", "operation": "create", "content": "fn main() {}\n"},
+                    {"path": "src/generated.rs", "operation": "create", "content": "fn main() {}\n"}
+                ],
+                "tests": []
+            })
+            .to_string(),
+            &root,
+            &mut input,
+            &mut output,
+            &mut state,
+        );
+        assert_eq!(result["ok"], false);
+        assert!(
+            result["error"]
+                .as_str()
+                .unwrap()
+                .contains("duplicate path and operation")
+        );
+        assert!(state.plan.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

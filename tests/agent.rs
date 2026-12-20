@@ -228,9 +228,12 @@ fn chat_completions_build_approval_is_enforced_by_the_host() {
     for (label, answer) in [("approved", "y"), ("denied", "n")] {
         let root = support::fixture(&format!("chat-build-{label}"));
         let fake = root.join("fake-cargo.cmd");
+        let test_binary = env!("CARGO_BIN_EXE_myharness");
         fs::write(
             &fake,
-            "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nexit /b 0\r\n",
+            format!(
+                "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & copy /b \"{test_binary}\" \"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\" >nul)\r\nexit /b 0\r\n"
+            ),
         )
         .unwrap();
         fs::write(root.join("calls.log"), "").unwrap();
@@ -278,9 +281,9 @@ fn chat_completions_build_approval_is_enforced_by_the_host() {
                 log.lines().collect::<Vec<_>>(),
                 [
                     "fmt -- --check",
-                    "clippy --all-targets -- -D warnings",
-                    "test",
-                    "build --release --target-dir target/myharness-build-a"
+                    "clippy --locked --all-targets -- -D warnings",
+                    "test --locked --all-targets",
+                    "build --locked --release --target-dir target/myharness-build-a"
                 ]
             );
         } else {
@@ -381,6 +384,156 @@ fn an_interrupted_turn_requires_clear_before_any_new_model_request() {
     assert!(requests[1]["input"].to_string().contains("fresh turn"));
     assert!(String::from_utf8_lossy(&result.stdout).contains("/clear is required"));
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resume_omits_an_unresolved_tool_call_and_never_replays_it() {
+    use std::io::Write;
+    let root = support::fixture("resume-unresolved-tool");
+    let events = root.with_extension("edit-state").join("events");
+    fs::create_dir_all(&events).unwrap();
+    let unresolved = json!({
+        "version": 1,
+        "kind": "tool_intent",
+        "workspace": root.canonicalize().unwrap(),
+        "payload": {"name": "create_file", "call_id": "unfinished-create"},
+        "history": [
+            {"role":"user","content":"create the fixture"},
+            {"type":"function_call","call_id":"unfinished-create","name":"create_file","arguments":"{\"path\":\"src/should-not-exist.rs\",\"content\":\"SYNTHETIC\"}"}
+        ]
+    });
+    fs::write(events.join("previous.jsonl"), format!("{}\n", unresolved)).unwrap();
+    let (base, server) = support::server(vec![support::message("Continued without replay.")]);
+    let mut child = support::command(&root, &base)
+        .arg("chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/resume\ncontinue safely\n/exit\n")
+        .unwrap();
+
+    let result = child.wait_with_output().unwrap();
+    let requests = server.join().unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{output}");
+    assert!(output.contains("outcomes are unknown"), "{output}");
+    assert!(output.contains("Continued without replay."), "{output}");
+    assert_eq!(requests.len(), 1);
+    let history = requests[0]["input"].as_array().unwrap();
+    assert!(!history.iter().any(|item| item["type"] == "function_call"));
+    assert!(history.iter().any(|item| {
+        item["role"] == "assistant"
+            && item["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("outcomes are unknown"))
+    }));
+    assert!(
+        !root.join("src/should-not-exist.rs").exists(),
+        "the unresolved create_file tool was replayed"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn managed_chat_resume_uses_previous_session_journal_and_skips_current_empty_journal() {
+    use std::{io::Write, thread, time::Duration};
+
+    let root = support::fixture("resume-managed-journal");
+    let state_dir = root.with_file_name(format!(
+        "resume-managed-journal-state-{}",
+        std::process::id()
+    ));
+    let sessions = state_dir.join("sessions");
+    let default_events = state_dir.join("events");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::create_dir_all(&default_events).unwrap();
+
+    let control = sessions.join("current.json");
+    fs::write(&control, b"").unwrap();
+    let previous = sessions.join("previous.events.jsonl");
+    let prior_event = json!({
+        "version": 1,
+        "kind": "user_prompt",
+        "payload": {},
+        "workspace": root.canonicalize().unwrap(),
+        "history": [{"role":"user","content":"managed session history marker"}]
+    });
+    fs::write(&previous, format!("{prior_event}\n")).unwrap();
+    thread::sleep(Duration::from_millis(20));
+    fs::write(control.with_extension("events.jsonl"), b"").unwrap();
+    thread::sleep(Duration::from_millis(20));
+    let foreign_event = json!({
+        "version": 1,
+        "kind": "user_prompt",
+        "payload": {},
+        "workspace": root.with_file_name("foreign-workspace"),
+        "history": [{"role":"user","content":"foreign managed marker"}]
+    });
+    fs::write(
+        sessions.join("foreign.events.jsonl"),
+        format!("{foreign_event}\n"),
+    )
+    .unwrap();
+
+    let decoy_event = json!({
+        "version": 1,
+        "kind": "user_prompt",
+        "payload": {},
+        "workspace": root.with_file_name("different-workspace"),
+        "history": [{"role":"user","content":"wrong redirected journal marker"}]
+    });
+    fs::write(
+        default_events.join("decoy.jsonl"),
+        format!("{decoy_event}\n"),
+    )
+    .unwrap();
+
+    let (base, server) = support::server(vec![support::message("Resumed managed session.")]);
+    let mut child = support::command(&root, &base)
+        .args(["--chat-worker", control.to_str().unwrap()])
+        .env("MYHARNESS_STATE_DIR", &state_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/resume\ncontinue from managed history\n/exit\n")
+        .unwrap();
+
+    let result = child.wait_with_output().unwrap();
+    let requests = server.join().unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success(),
+        "{output}{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(output.contains("Conversation restored from"), "{output}");
+    assert!(output.contains("Resumed managed session."), "{output}");
+    assert_eq!(requests.len(), 1);
+    let history = requests[0]["input"].to_string();
+    assert!(
+        history.contains("managed session history marker"),
+        "{history}"
+    );
+    assert!(!history.contains("foreign managed marker"), "{history}");
+    assert!(
+        !history.contains("wrong redirected journal marker"),
+        "{history}"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(state_dir).unwrap();
 }
 
 #[test]

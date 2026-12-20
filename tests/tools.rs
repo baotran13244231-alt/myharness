@@ -7,9 +7,12 @@ use std::{fs, io::Write, path::Path, process::Stdio};
 fn slash_rebuild_works_without_provider_credentials_or_a_model_call() {
     let root = support::fixture("offline-slash-build");
     let fake = root.join("fake-cargo.cmd");
+    let test_binary = env!("CARGO_BIN_EXE_myharness");
     fs::write(
         &fake,
-        "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nexit /b 0\r\n",
+        format!(
+            "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & copy /b \"{test_binary}\" \"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\" >nul)\r\nexit /b 0\r\n"
+        ),
     )
     .unwrap();
     let mut child = support::command(&root, "http://127.0.0.1:1/v1")
@@ -302,12 +305,56 @@ fn approved_read_returns_real_file_content_with_the_same_call_id() {
 }
 
 #[test]
+fn approved_change_plan_binds_the_following_exact_edit() {
+    let root = support::fixture("approved-change-plan");
+    let old = "fn main() {}\n";
+    let new = "fn main() { println!(\"planned\"); }\n";
+    fs::write(root.join("src/main.rs"), old).unwrap();
+    let (base, server) = support::server(vec![
+        tool("read_file", json!({"path":"src/main.rs"}), "read-plan"),
+        tool(
+            "plan_changes",
+            json!({
+                "summary":"Update the fixture entry point",
+                "changes":[{"path":"src/main.rs","operation":"edit","old_text":old,"new_text":new}],
+                "tests":["cargo test"]
+            }),
+            "plan-1",
+        ),
+        tool(
+            "edit_file",
+            json!({"path":"src/main.rs","old_text":old,"new_text":new}),
+            "edit-plan",
+        ),
+        support::message("The approved plan was applied."),
+    ]);
+    let result = chat(
+        &root,
+        &base,
+        "plan and apply the entry point\ny\ny\ny\n/exit\n",
+    );
+    let requests = server.join().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(requests.len(), 4);
+    assert_eq!(tool_result(&requests[3], "edit-plan")["ok"], true);
+    assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), new);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn approved_rebuild_from_model_runs_the_fixed_gates() {
     let root = support::fixture("approved-tool-build");
     let fake = root.join("fake-cargo.cmd");
+    let test_binary = env!("CARGO_BIN_EXE_myharness");
     fs::write(
         &fake,
-        "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nexit /b 0\r\n",
+        format!(
+            "@echo off\r\necho %*>>\"%CD%\\calls.log\"\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & copy /b \"{test_binary}\" \"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\" >nul)\r\nexit /b 0\r\n"
+        ),
     )
     .unwrap();
     let (base, server) = support::server(vec![
@@ -344,9 +391,9 @@ fn approved_rebuild_from_model_runs_the_fixed_gates() {
             .collect::<Vec<_>>(),
         [
             "fmt -- --check",
-            "clippy --all-targets -- -D warnings",
-            "test",
-            "build --release --target-dir target/myharness-build-a"
+            "clippy --locked --all-targets -- -D warnings",
+            "test --locked --all-targets",
+            "build --locked --release --target-dir target/myharness-build-a"
         ]
     );
     fs::remove_dir_all(root).unwrap();

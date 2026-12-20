@@ -148,7 +148,11 @@ fn staging_collision_preserves_preexisting_temp_and_target() {
             "--nocapture",
         ])
         .env(CHILD_ROOT, &fixture.0)
-        .env("MYHARNESS_STATE_DIR", fixture.0.join("edit-state"))
+        .env("MYHARNESS_PROJECT_DIR", &fixture.0)
+        .env(
+            "MYHARNESS_STATE_DIR",
+            fixture.0.with_extension("edit-state"),
+        )
         .output()
         .unwrap();
     assert!(
@@ -216,7 +220,9 @@ fn bounded_recovery_scan_reports_incomplete_without_replay() {
         let root = PathBuf::from(root);
         let source = root.join("src/main.rs");
         fs::write(&source, b"original source").unwrap();
-        let storage = root.join("edit-state");
+        let storage = std::env::var_os("MYHARNESS_STATE_DIR")
+            .map(PathBuf::from)
+            .expect("child state directory must be configured");
         assert!(crate::edits::unfinished().unwrap().is_empty());
         fs::create_dir(&storage).unwrap();
         for index in 0..9_999 {
@@ -249,7 +255,11 @@ fn bounded_recovery_scan_reports_incomplete_without_replay() {
             "--nocapture",
         ])
         .env(CHILD_ROOT, &fixture.0)
-        .env("MYHARNESS_STATE_DIR", fixture.0.join("edit-state"))
+        .env("MYHARNESS_PROJECT_DIR", &fixture.0)
+        .env(
+            "MYHARNESS_STATE_DIR",
+            fixture.0.with_extension("edit-state"),
+        )
         .output()
         .unwrap();
     assert!(

@@ -6,9 +6,9 @@ A small Rust coding agent with interactive chat, approved source editing, and ch
 
 Describe a fix or feature in chat, review the proposed changes, then approve real checks and a separate candidate build. The running app can stay open during editing and building; the new behavior takes effect only when you manually launch the candidate. This is supervised self-improvement, not a guarantee that an LLM can fix every bug.
 
-The first-use setup wizard is under development and is not included in this published snapshot. Use the manual private configuration below. The GitHub copy contains the last verified application source, not unfinished local setup work.
+The first-use setup wizard, prompt-only workspace extensions, YOLO launch mode and managed candidate handoff are implemented in the current source. Use the manual private configuration below when setup is unavailable.
 
-Status: chat can browse, read, edit and create source files, format Rust, and test/build a separate candidate. The saved Chat Completions provider passed a real read → approved edit → formatting/Clippy/tests/release build → candidate execution in a synthetic Rust fixture. Conversation resume and arbitrary shell are not implemented. Earlier XingchiAPI access was blocked by client policy; this increment does not change credentials or impersonate another client.
+Status: chat can browse, read, plan, edit and create source files, format Rust, and test/build a health-checked separate candidate. A private append-only event journal supports explicit /resume; it restores sanitized history and never replays tools. doctor --json reports capabilities without credentials. Arbitrary shell and automatic candidate activation remain disabled. Earlier XingchiAPI access was blocked by client policy; this increment does not change credentials or impersonate another client.
 
 Run commands from your cloned repository directory. The verified target is native Windows, with Rust/Cargo, Clippy, rustfmt, the `x86_64-pc-windows-gnu` toolchain and `curl.exe` on PATH. Linux and macOS have not been verified.
 Project/package/binary name: `myharness`. Preserve the directory capitalization supplied by the owner.
@@ -26,7 +26,7 @@ Project/package/binary name: `myharness`. Preserve the directory capitalization 
 
 Use approach 3: a small Rust application that owns policy and reuses only minimal dependencies. The first slice uses `curl.exe` for the direct HTTP request, avoiding a larger TLS dependency tree on the Windows GNU target. Rig remains a later compatibility decision, not a required dependency.
 
-Keep one provider and one host-owned coding loop. Reuse the existing source policy, approval gate and Cargo runner for edits and checks. UI source files can be authored, but this increment does not build an actual GUI, scheduler, plugin loader, or vector database.
+Keep one provider and one host-owned coding loop. Reuse the existing source policy, approval gate and Cargo runner for edits and checks. Prompt-only workspace extensions are supported; they are not executable plugins. This increment does not build an actual GUI, scheduler or vector database.
 
 ## Environment discovery
 
@@ -34,7 +34,7 @@ On 2026-12-11, Rust 1.100.1 and Cargo were installed for this project with the `
 
 ## Git scope
 
-The owner authorized publishing the verified source to a private GitHub repository with English–Vietnamese documentation and commit messages. `Cargo.lock` belongs in this application repository; private provider credentials, runtime state, build products and unfinished setup work do not. This is not a binary release, a GitHub Actions result or a whole-application security approval. See [CHANGELOG](docs/CHANGELOG.md) for verification and remaining limits.
+The owner authorized public GitHub visibility with English and Vietnamese documentation and commit messages, including retention of the existing history and its earlier local-path examples. `Cargo.lock` belongs in this application repository; private provider credentials, runtime state, build products and unfinished work do not. Public visibility is not a binary release, a GitHub Actions result, a reuse license or a whole-application security approval. See [CHANGELOG](docs/CHANGELOG.md) for verification and remaining limits.
 
 ## Implementation verification
 
@@ -52,7 +52,7 @@ The repaired release also completed a real local `/rebuild` → candidate A, the
 
 ## Run in Windows PowerShell
 
-Build from your cloned repository, then launch the app. Do not build over an open main executable; use its candidate rebuild instead. No hot reload or automatic conversation transfer is implemented:
+Build from your cloned repository, then launch the app. Do not build over an open main executable; use its candidate rebuild instead. Source changes take effect only in a launched candidate; managed `/update` preserves a sanitized completed conversation checkpoint:
 
 ```powershell
 cargo fmt -- --check
@@ -61,6 +61,8 @@ cargo test --locked --all-targets
 cargo build --locked --release
 .\target\release\myharness.exe
 ```
+
+Use `myharness doctor` or `myharness doctor --json` for a read-only capability report. In an interactive chat, `/resume` restores the latest private journal after an explicit user request; completed tools are never replayed.
 
 Add `--offline` to the Clippy, test and build commands when all lockfile dependencies are already cached. Existing local users can keep their old app open and launch a successfully checked candidate when ready.
 
@@ -76,7 +78,7 @@ agent> The loop sends your prompt to the configured provider.
 agent> Tools require your approval before they run.
 ```
 
-This is a layout example, not a saved model response. Each explicit model-reply line has an `agent>` prefix; `Tool` sections contain real host approvals and `tool>` outcomes, while `system>` marks local status/errors. Output stays plain text with normal terminal scrollback; there is no alternate screen, fixed bottom panel, token streaming, multiline composer or desktop window. Control characters and bidirectional formatting controls in rendered model text are shown as visible escapes. This is display escaping, not a content filter or a change to provider history. One-shot `chat "prompt"` output is unchanged.
+This is a layout example, not a saved model response. Every model-reply line has an agent> prefix; tool approvals and results use tool>, and system> marks local status and errors. Redirected chat stays plain text with normal scrollback. Interactive native-terminal chat uses the ratatui TUI with an alternate screen, fixed input area, and local status line. Terminal and bidirectional formatting controls in model text display as visible escapes. This is display escaping, not a content filter or a change to provider history. One-shot chat output is unchanged.
 
 The shared provider instruction requests plain conversational replies: no Markdown headings, emphasis, backticks, fenced blocks, pipe tables or decorative bullets. This applies to both API modes and asks for short paragraphs, numbered steps or indented code. It does not strip the returned text or rewrite code, tool arguments, file contents or requested Markdown documents; a model can still ignore style guidance. Two live interactive replies from the candidate passed a check for common Markdown markers with the exact saved configuration. The private configuration and both running/candidate executable hashes stayed unchanged.
 
@@ -98,7 +100,7 @@ Read your CLI and agent loop. Add a /status command that shows the current model
 
 The model can inspect and change its own context handling, loop, tools, provider implementation and future UI source. Each browse/read, exact edit or new file, formatter invocation, and rebuild asks for host approval. Review the displayed path and diff before answering `y`; the model cannot approve itself. Existing-file edits require an approved read and one unique exact text match, and reject stale contents. Creation never overwrites an existing file. A failed build returns diagnostics so the model can attempt a repair within its request budget; failures do not roll source back automatically.
 
-After a successful rebuild, `/exit` and start the displayed candidate yourself. A normal first candidate is `.\target\myharness-build-a\release\myharness.exe`; the running candidate builds to the opposite directory. Source changes do not alter the behavior of an already-running process. The chat waits while model requests and builds run; this is not a concurrent background editor. Use the interactive REPL for coding: one-shot `chat "prompt"` has no tools.
+After a successful rebuild, a candidate is built under one of target/myharness-build-a, target/myharness-build-b, or target/myharness-build-c; the allocator keeps it separate from the running executable. Review the result first. Managed native chat can use /update to hand off to the checked candidate after confirmation; direct rebuild users launch it themselves. Source changes never alter an already-running process. The chat waits while requests and builds run; it is not a concurrent editor. One-shot chat has no tools.
 
 Other commands from PowerShell:
 
@@ -167,13 +169,13 @@ This is a provider client-policy rejection, not a missing-key diagnosis. Use a p
 
 ## Scope and limits
 
-- Chat history is in memory only; exit loses it. There is no resume, compaction, automatic tool replay, file deletion/rename tool, package installer, or arbitrary shell tool.
-- The source policy allows `README.md`, `AGENTS.md`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` and `index.html` at the root. Under `src`, `tests`, `docs`, `gui`, `ui`, `web` and `assets`, it allows `.rs`, `.md`, `.toml`, `.json`, `.html`, `.css`, `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.svg`, `.txt`, `.yml` and `.yaml`. Each read or write is limited to 64 KiB. Hidden/private/credential-like paths, binaries, build products, Windows device names and ADS are denied. This is not a secret scanner: source may still contain secrets, so review before approving disclosure. Private `provider.json` stays outside editable source; change provider implementation through `src/provider.rs`, not the credential file.
+- Chat history is normally in memory only; /resume explicitly restores the latest private append-only journal. Journal history is sanitized: tool outputs and tool arguments are redacted, and no tool is replayed. There is no token-aware compaction, file deletion/rename tool, package installer, or arbitrary shell tool.
+- The source policy allows `README.md`, `AGENTS.md`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` and `index.html` at the root. Under `src`, `tests`, `docs`, `gui`, `ui`, `web` and `assets`, it allows `.rs`, `.md`, `.toml`, `.json`, `.html`, `.css`, `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.svg`, `.txt`, `.yml` and `.yaml`. Each read or write is limited to 64 KiB. Hidden/private/credential-like paths, binaries, build products, Windows device names and ADS are denied. A redacted secret-like scan runs before provider disclosure and requests separate host approval on a finding; it is not proof that source contains no secrets. Private `provider.json` stays outside editable source; change provider implementation through `src/provider.rs`, not the credential file.
 - `list_files` lists one directory's allowed names (up to 200 entries, scanning at most 2,000); it does not read contents. Browse subdirectories when a result is truncated.
-- Exact edit/create operations flush a before/after intent under `%LOCALAPPDATA%\myharness\edits` before writing source, then mark the receipt `.applied.json` only after read-back matches. `MYHARNESS_STATE_DIR` overrides that location; choose a private directory outside Git. The default parent was verified owner/SYSTEM-only on this workstation. Receipts contain source text and are retained until you delete them. A `.pending.json` receipt has an unknown outcome: compare its `before`/`after` with the actual file before another change. Startup reports at most 20 pending paths and warns if inspection exceeds 10,000 entries; a warning requires manual inspection, not replay. There is no automatic rollback, cleanup, multi-file transaction, or power-loss durability guarantee.
+- Exact edit/create operations flush a before/after intent under `%LOCALAPPDATA%\myharness\edits` before writing source, then mark the receipt `.applied.json` only after read-back matches. `MYHARNESS_STATE_DIR` overrides that location; choose a private directory outside Git. The default parent was verified owner/SYSTEM-only on this workstation. Receipts contain source text and are retained until you delete them. A `.pending.json` receipt has an unknown outcome: compare its `before`/`after` with the actual file before another change. Startup reports at most 20 pending paths and warns if inspection exceeds 10,000 entries; a warning requires manual inspection, not replay. The event journal is append-only JSONL with a 512 KiB entry bound and sanitized history; it is not a multi-file transaction or a power-loss guarantee.
 - `format` is a separately approved, fixed `cargo fmt` for the entire trusted Rust workspace. It clears read snapshots and may change multiple files without individual edit receipts. Read again before editing those files. UI files can be created/edited, but the check/build tool currently runs Rust gates only, not npm or browser tests.
-- The loop permits one tool call per response and defaults to 32 model requests per turn. `MYHARNESS_MAX_STEPS` accepts 1–128; invalid values use 32. Requests are limited to 512 KiB and responses to 4 MiB. Responses event streams are buffered until a completed response; Chat Completions requests non-streaming JSON. Neither mode displays tokens as they arrive. Legacy `function_call`, parallel calls, images, and audio are not supported by the Chat Completions adapter.
-- Rebuild runs formatting, Clippy, tests, and release build in order; failure stops later gates. Two stable candidate directories avoid replacing the running executable. Launch a candidate manually after review.
+- Each provider response can carry up to eight tool calls. Myharness validates the complete batch before executing calls in order; host approvals and turn budgets still apply. The loop defaults to 32 model requests per turn. MYHARNESS_MAX_STEPS accepts 1 to 128; invalid values use 32. Aggregate budgets limit files, bytes, lines, fixed commands, wall-clock time, and provider payloads. Requests are limited to 512 KiB and responses to 4 MiB. Responses streams are buffered until complete; Chat Completions uses non-streaming JSON. The Chat Completions adapter supports tool_calls batches, but not legacy function_call, images, or audio.
+- Rebuild runs formatting, Clippy, tests, release build, candidate --help smoke, binary/source fingerprints, and a private health receipt in order; failure stops later gates. Three configured candidate directories keep the running executable separate from its replacement. Managed /update requires a matching health receipt and explicit host confirmation.
 - Build children get a restricted environment, a Windows Job Object, a timeout, and up to 256 KiB captured per output stream. Their captured stdout/stderr is still echoed without terminal-control escaping; only run trusted workspaces and do not treat all build output as sanitized host UI. `MYHARNESS_BUILD_TIMEOUT_SECS` is 1–3600 per Cargo command, default 300; API timeout `MYHARNESS_TIMEOUT_SECS` defaults to 120.
 - Only trusted, single-user workspaces are supported. Cargo can execute repository build scripts and read files under your Windows account: this is not a sandbox. Hostile concurrent path changes and the process-spawn/job-attachment race are not eliminated. Manual Ctrl+C lifecycle behavior has not been exercised.
 

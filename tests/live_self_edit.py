@@ -53,7 +53,7 @@ mod tests {
     source = fixture / "src/main.rs"
     source.write_text(before, encoding="utf-8", newline="\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("MYHARNESS_")}
-    env.update(MYHARNESS_CONFIG=str(config), MYHARNESS_PROJECT_DIR=str(fixture), MYHARNESS_STATE_DIR=str(fixture / "edit-state"), MYHARNESS_MAX_STEPS="16", MYHARNESS_TIMEOUT_SECS="120", MYHARNESS_BUILD_TIMEOUT_SECS="120")
+    env.update(MYHARNESS_CONFIG=str(config), MYHARNESS_PROJECT_DIR=str(fixture), MYHARNESS_STATE_DIR=str(fixture.with_name(fixture.name + "-edit-state")), MYHARNESS_MAX_STEPS="16", MYHARNESS_TIMEOUT_SECS="120", MYHARNESS_BUILD_TIMEOUT_SECS="120")
     env["PATH"] = str(Path.home() / ".cargo/bin") + os.pathsep + env.get("PATH", "")
     child = subprocess.Popen([str(exe)], cwd=fixture, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=0)
     input_pipe, output_pipe = child.stdin, child.stdout

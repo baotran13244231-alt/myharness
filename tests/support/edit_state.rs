@@ -720,7 +720,8 @@ fn formatter_denial_and_tampered_arguments_never_start_a_process() {
         .args(["--exact", "tools::edit_state_tests::formatter_denial_and_tampered_arguments_never_start_a_process", "--nocapture"])
         .env(CHILD_ROOT, &fixture.0)
         .env("MYHARNESS_CARGO", &fake)
-        .env("MYHARNESS_STATE_DIR", fixture.0.join("edit-state"))
+        .env("MYHARNESS_PROJECT_DIR", &fixture.0)
+        .env("MYHARNESS_STATE_DIR", fixture.0.with_extension("edit-state"))
         .output()
         .unwrap();
     assert!(

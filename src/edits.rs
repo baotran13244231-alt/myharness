@@ -8,12 +8,39 @@ use std::{
 };
 
 pub fn directory() -> Result<PathBuf, String> {
-    env::var_os("MYHARNESS_STATE_DIR")
+    let directory = env::var_os("MYHARNESS_STATE_DIR")
         .map(PathBuf::from)
         .or_else(|| {
             env::var_os("LOCALAPPDATA").map(|home| PathBuf::from(home).join("myharness/edits"))
         })
-        .ok_or_else(|| "private edit storage unavailable; set MYHARNESS_STATE_DIR".into())
+        .ok_or_else(|| String::from("private edit storage unavailable; set MYHARNESS_STATE_DIR"))?;
+    let workspace = crate::project_root()?
+        .canonicalize()
+        .map_err(|_| "cannot resolve workspace for private edit storage")?;
+    ensure_outside_workspace(&directory, &workspace)?;
+    Ok(directory)
+}
+
+pub(crate) fn prepare_directory() -> Result<PathBuf, String> {
+    let directory = directory()?;
+    crate::setup::ensure_private_directory(&directory)?;
+    Ok(directory)
+}
+
+fn ensure_outside_workspace(directory: &Path, workspace: &Path) -> Result<(), String> {
+    let mut existing = directory.to_path_buf();
+    while !existing.exists() {
+        if !existing.pop() {
+            return Err("cannot resolve private edit storage path".into());
+        }
+    }
+    let existing = existing
+        .canonicalize()
+        .map_err(|_| "cannot resolve private edit storage path")?;
+    if existing == workspace || existing.starts_with(workspace) {
+        return Err("private edit storage must be outside the selected workspace".into());
+    }
+    Ok(())
 }
 
 // A pending receipt is an unknown outcome, never a request to replay a write.
@@ -24,9 +51,7 @@ pub fn begin(
     after: &str,
 ) -> Result<PathBuf, String> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let directory = directory()?;
-    fs::create_dir_all(&directory)
-        .map_err(|_| "cannot create private edit storage; no edit applied")?;
+    let directory = prepare_directory()?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -91,4 +116,24 @@ pub fn unfinished() -> Result<Vec<PathBuf>, String> {
         }
     }
     Ok(pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_outside_workspace;
+    use std::path::Path;
+
+    #[test]
+    fn state_storage_must_be_outside_workspace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-work/state-confinement");
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = root.join("workspace");
+        let outside = root.join("state");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let workspace = workspace.canonicalize().unwrap();
+        assert!(ensure_outside_workspace(&workspace.join("edit-state"), &workspace).is_err());
+        assert!(ensure_outside_workspace(&outside, &workspace).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

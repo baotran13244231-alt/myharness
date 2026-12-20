@@ -107,7 +107,7 @@ pub fn command(root: &std::path::Path, base: &str) -> std::process::Command {
         .env("MYHARNESS_MODEL", "test-model")
         .env("MYHARNESS_BASE_URL", base)
         .env("MYHARNESS_PROJECT_DIR", root)
-        .env("MYHARNESS_STATE_DIR", root.join("edit-state"))
+        .env("MYHARNESS_STATE_DIR", root.with_extension("edit-state"))
         .env("MYHARNESS_MAX_STEPS", "8")
         .env("MYHARNESS_CONFIG", root.join("missing-provider.json"))
         .env("MYHARNESS_TIMEOUT_SECS", "5");

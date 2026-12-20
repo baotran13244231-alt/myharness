@@ -5,7 +5,7 @@ type: knowledge
 purpose: Define the smallest safe runtime for the proposed Rust harness.
 owner: myharness maintainer
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-19
 status: draft
 volatile: true
 sources: ["https://github.com/0xPlaygrounds/rig", "https://github.com/modelcontextprotocol/rust-sdk"]
@@ -16,15 +16,15 @@ related: [QT-001, REF-001]
 
 ## Product boundary
 
-A single-user terminal coding agent for a selected trusted project. The CLI implements in-memory Responses/Chat Completions chat, approved source discovery/read/exact-edit/new-file tools, fixed formatting and candidate rebuilds, plus a separate proposal-only `improve` command. The saved Chat Completions route passed a real synthetic code-edit/test/build/candidate task. Full conversation resume is deferred. This is a new application, not a Hermes fork or permission to import personal memory or additional configuration.
+A single-user terminal coding agent for a selected trusted project. The CLI implements Responses/Chat Completions chat, approved source discovery/read/change-plan/exact-edit/new-file tools, fixed formatting, candidate health receipts and a separate proposal-only `improve` command. A private append-only event journal supports explicit sanitized history resume. This is a new application, not a Hermes fork or permission to import personal memory or additional configuration.
 
 First release target: native Windows CLI, one remote provider, one session at a time. Linux is a later portability check, not a current support claim. No local model requirement.
 
 ## Runtime path
 
-Current path: user input -> bounded agent loop -> provider request -> validated tool call -> host authorization -> tool execution -> in-memory result -> next provider request or final answer. `/rebuild` invokes the same approved local tool without a model request.
+Current path: user input -> bounded agent loop -> egress scan -> provider request -> validated tool call -> host authorization/budget -> tool execution -> durable event record -> next provider request or final answer. `/rebuild` invokes the same approved local tool without a model request.
 
-The loop defaults to 32 requests per turn (`MYHARNESS_MAX_STEPS`: 1–128), rejects parallel calls, preserves call/result IDs, and rejects IDs already present in active history. An interrupted turn blocks further model requests until `/clear`; nothing is automatically retried. `/clear` also discards read-before-edit snapshots. Edit/create receipts persist write intent and verified application, but do not persist conversation history or all tool dispatches.
+The loop defaults to 32 requests per turn (MYHARNESS_MAX_STEPS: 1–128), accepts at most eight tool calls in one provider response, validates the complete batch and unique call IDs before dispatch, then executes calls serially through host authorization and budgets. An interrupted in-memory turn blocks new model requests until /clear. Explicit /resume validates call/result pairs, skips empty new journals, omits unresolved calls with an unknown-outcome warning, and never replays them. /clear also discards read-before-edit snapshots.
 
 Approvals bind to the validated tool, exact target and proposed change in the active process. Existing files require an approved read snapshot and are compared again before and after approval. Any changed arguments require new authorization. The owner-approved supervised-edit slice records flushed before/after source in a private pending receipt before mutation, stages and flushes source, replaces or links it into place, verifies bytes, then renames the receipt to applied before reporting success. New-file linking does not overwrite a target that appeared meanwhile. This is not an atomic multi-file operation or a guarantee against hostile filesystem races or power failure.
 
@@ -35,17 +35,19 @@ Use the selected library's bounded tool loop if it exposes a verified pre-dispat
 ## Components and ownership
 
 - CLI (`src/main.rs`): command routing, proposal generation, project discovery, and the fixed Cargo gate sequence.
-- Agent (`src/agent.rs`): interactive input, in-memory history, bounded tool sequencing, and interrupted-turn handling.
-- Terminal presentation (`src/ui.rs`): a line-based input bar, explicit speaker/tool/status labels, multiline reply prefixes and visible terminal/bidirectional control escapes. Reuses the existing reader/writer; no GUI runtime, raw mode, colors or alternate screen. Provider history and one-shot output are not rewritten by this presentation layer.
+- Agent (`src/agent.rs`): interactive input, bounded history/tool sequencing, egress approval, event recording and interrupted-turn handling.
+- Terminal presentation (src/ui.rs and src/tui.rs): redirected input/output keeps the plain line-based REPL and one-shot output; native interactive chat uses the owner-approved ratatui/crossterm TUI with an alternate screen, chat pane, input area and status line. The TUI worker shares agent::run_chat, while the main UI thread owns drawing and terminal restoration. Roles, multiline replies and visible terminal/bidirectional escapes remain explicit.
 - Conversational style is requested in the shared provider instruction: plain text, without Markdown decoration. It applies to user-facing replies, not exact file/tool payloads, and is not a deterministic output filter. Source edits and builds can run while the existing executable stays open; activation still requires manually launching the candidate.
-- Model integration (`src/provider.rs`): private app-owned provider JSON with environment overrides; Responses JSON/completed event streams or non-streaming Chat Completions over the existing `curl.exe` transport. The Chat Completions adapter translates the existing message/call/result history and nested function schemas; complete single-choice replies become the same internal output items. Truncated, malformed, parallel-call, and error envelopes fail before dispatch. Stored credentials are not sent to an environment-overridden endpoint without an explicit key override. Client-policy failures are surfaced, not bypassed. Exact setup and protocol limits are canonical in README.md.
-- Policy/tools (`src/tools.rs`): strict schemas, canonical path confinement, bounded source allowlist, approval and in-memory read snapshots. Tools: `list_files`, `read_file`, `edit_file`, `create_file`, `format`, `rebuild`. No arbitrary shell or credential-file editor. Source/UI formats and roots are canonical in README.md.
+- Model integration (src/provider.rs): private app-owned provider JSON with environment overrides; Responses JSON/completed event streams or non-streaming Chat Completions over curl.exe. The Chat Completions adapter translates tool_calls batches of up to eight into the same internal items; the host validates the complete batch and executes calls serially. Legacy function_call, images and audio are unsupported. Stored credentials are not sent to an environment-overridden endpoint without an explicit key override. Client-policy failures are surfaced, not bypassed. Exact setup and protocol limits are canonical in README.md.
+- Policy/tools (`src/tools.rs`): strict schemas, canonical path confinement, bounded source allowlist, approval, read snapshots, change plans and aggregate turn budgets. Tools: `list_files`, `read_file`, `plan_changes`, `edit_file`, `create_file`, `format`, `rebuild`. No arbitrary shell or credential-file editor.
 - Edit evidence (`src/edits.rs`): private flushed before/after intents and applied receipts; startup warnings for unknown-outcome pending receipts. Never automatically replays or rolls back source. This small evidence store is not a session database.
 - Build lifecycle (`src/process.rs`): restricted child environment is selected by the caller; output is bounded, commands time out, and Windows Job Objects own attached descendants. Failed Cargo gates return bounded stdout/stderr to the model for repairs. Separately approved `format` may change every Rust source file without individual edit receipts and clears snapshots. This is not an isolation backend.
-- Store: proposed SQLite session/event records outside the workspace; not implemented and no database dependency added.
+- Event store (src/events.rs): private append-only JSONL snapshots with bounded, sanitized history. Explicit resume validates tool associations, skips empty journals, and removes incomplete calls while warning that their side effects may have unknown outcomes; tools are never replayed. Redirected chat resumes from its event directory; managed/native chat searches its private session sidecars and skips the current empty journal. SQLite remains a future choice if query/concurrency requirements justify a dependency.
+- Capability/diagnostics (`src/doctor.rs`): read-only text or JSON report of workspace, provider metadata, pending receipts, candidates and enabled tools.
+- Candidate health (`src/health.rs`): verifies candidate existence, smoke help, binary/source fingerprints and a private receipt before managed activation.
 - MCP: deferred; any future remote tool must pass the same host authorization gate.
 
-The rebuild command runs `fmt`, Clippy, tests, and a release build into one of two stable alternating candidate directories, choosing the directory opposite the running executable. This preserves Cargo build caches for repeatable self-builds while never replacing the running executable, including when the candidate itself invokes rebuild. The improvement command sends `Cargo.toml`, `src/main.rs`, and `tests/cli.rs` plus the goal to the configured provider, then writes a proposal; it never edits source automatically. Users must approve that source-data egress by choosing to run `improve`.
+The rebuild command runs fmt, Clippy, tests, and a release build into one of three configured stable candidate directories, selecting one that does not contain the running executable. This preserves Cargo build caches while never replacing the running executable. The improve command sends Cargo.toml, src/main.rs, and tests/cli.rs plus the goal to the configured provider, then writes a proposal; it never edits source automatically. Users must approve that source-data egress by choosing to run improve.
 
 Keep a single Cargo package. The implemented modules above cover the current slice; add no empty policy/store layer in anticipation of later milestones. Limits and user-facing launch instructions live in [README](../../README.md).
 
@@ -66,11 +68,11 @@ Keep a single Cargo package. The implemented modules above cover the current sli
 
 ## Persistence model
 
-Full session persistence below remains a future design. Current edit receipts are versioned JSON containing workspace, relative path, before and after text, kept outside source by default; pending files are never replayed, and a missing final receipt does not mean the source is unchanged. Inspect the real file and reconcile manually. Retention/limits and the unreceipted formatter distinction are canonical in README.md. Chat writes no session database or transcript; `/clear` affects in-memory history, not provider retention. The `store: false` flag does not establish relay privacy.
+The current session journal is versioned JSONL containing bounded event metadata and sanitized conversation snapshots, kept outside source by default. Redirected chats read journals from the edits-state events directory; managed/native chats read sidecars from the private sessions directory, skipping a newly opened empty journal to recover the prior conversation. Pending edit files are never replayed, and a missing final receipt does not mean the source is unchanged. /clear affects in-memory history; /resume validates tool-call/result pairs and omits unresolved calls with an explicit warning instead of executing them. Retention/limits and the unreceipted formatter distinction are canonical in README.md. The store: false flag does not establish relay privacy.
 
-Implement minimal versioned SQLite records for sessions and ordered events. Events carry session ID, sequence, kind, timestamp, tool-call ID where applicable, and structured payload. Useful kinds: user input, model output, tool intent, approval decision, tool result, error, cancellation, checkpoint.
+If future workloads require indexed queries or concurrent sessions, replace or supplement the current JSONL journal with minimal versioned SQLite records. Events should carry session ID, sequence, kind, timestamp, tool-call ID where applicable, and structured payload.
 
-Use transactions for multi-record state transitions. SQLite transactions do not make filesystem writes or network side effects atomic. Recovery marks unresolved intents for reconciliation; it never promises exactly-once external execution.
+Use transactions for multi-record state transitions if SQLite is introduced. Database transactions do not make filesystem writes or network side effects atomic. Recovery marks unresolved intents for reconciliation; it never promises exactly-once external execution.
 
 Session content may be sensitive even without API keys. Keep it out of Git, set appropriate user-only access, and provide retention/deletion behavior before daily use.
 

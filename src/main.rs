@@ -1,24 +1,36 @@
 use std::{
     env, fs,
+    io::{self, IsTerminal},
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
 
 mod agent;
+mod doctor;
 mod edits;
+mod egress;
+mod events;
+mod extensions;
+mod health;
 mod process;
 mod provider;
+mod session;
+mod setup;
 mod tools;
+mod tui;
 mod ui;
 
 const HELP: &str = r#"myharness - a small Rust model harness
 
 USAGE:
   myharness                    interactive chat (same as myharness chat)
+  myharness --yolo             preauthorize allowed tools in this workspace only
   myharness chat "prompt"       one response, without tools
+  myharness setup               add a private provider locally (hidden key; no API request)
+  myharness doctor [--json]     show read-only capabilities and health metadata
   myharness improve "goal"      save an improvement proposal
   myharness rebuild             check and build a separate candidate
   myharness --help
@@ -28,11 +40,18 @@ IN CHAT:
   Myharness / agent> is the model reply; Tool / tool> is a host tool result.
   system> reports local status and errors. Scrollback and plain text are preserved.
   /rebuild   ask for approval and build locally, without a model request
+  /resume    restore the latest private event journal without replaying tools
+  /update    confirm a checked candidate in native chat; retain completed conversation
   /clear     clear in-memory history; required after an interrupted turn
   /exit      quit (also /quit)
-  Coding tools: list_files, read_file, edit_file, create_file, format, rebuild.
+  Coding tools: list_files, read_file, plan_changes, edit_file, create_file, format, rebuild.
   Describe a change to its context, loop, tools, provider source, or UI source.
   Review the displayed edits and approve with y; no reply means no permission.
+  --yolo preauthorizes the seven allowed tools and prompt-extension disclosure only
+  within the selected canonical workspace. Candidate activation still asks.
+  Flat skills/<name>.md and plugins/<name>.json reload before each model request
+  after host-authorized disclosure. Plugins require name, description, instructions
+  as nonempty strings; they are prompt guidance, not executable tools.
 
 ENVIRONMENT:
   MYHARNESS_CONFIG              private provider JSON; default:
@@ -44,12 +63,24 @@ ENVIRONMENT:
   MYHARNESS_BUILD_TIMEOUT_SECS  timeout per Cargo command; 1-3600, default: 300
   MYHARNESS_PROJECT_DIR         workspace; default: enclosing Cargo project
   MYHARNESS_MAX_STEPS           requests per turn; 1-128, default: 32
+  MYHARNESS_MAX_TURN_FILES      aggregate files per turn; default: 64
+  MYHARNESS_MAX_TURN_BYTES      aggregate changed/read bytes per turn; default: 262144
+  MYHARNESS_MAX_TURN_LINES      aggregate lines per turn; default: 20000
+  MYHARNESS_MAX_TURN_COMMANDS   fixed process commands per turn; default: 8
+  MYHARNESS_MAX_TURN_SECONDS    wall-clock turn limit; default: 900
+  MYHARNESS_MAX_TURN_PAYLOAD_BYTES  provider payload limit; default: 524288
   MYHARNESS_STATE_DIR           edit receipts; default: %LOCALAPPDATA%\myharness\edits
 
 PROVIDER JSON:
   api_mode: responses or codex_responses (default) -> /responses
             chat_completions -> /chat/completions (non-streaming)
   base_url is the API root (often https://HOST/v1), not a full endpoint.
+  setup asks for root, model, protocol (default chat_completions), key and approval.
+  It never overwrites a config; store it outside the selected workspace.
+  Windows setup creates an owner/SYSTEM-only file; environment overrides still take priority.
+  Bare/chat offers setup only on a first-run native terminal without route overrides.
+  Never pipe real keys or paste them in chat/arguments; redirected setup is for synthetic tests.
+  Saving does not verify API credentials, model access or tool compatibility.
 
 SAFETY:
   Prompts and approved file contents go to the configured provider.
@@ -60,7 +91,18 @@ SAFETY:
   Existing files require an approved read before an approved exact edit.
   Edit/create writes save before/after receipts and use bounded staged replacement.
   Failed builds leave edited source in place and return diagnostics to the model.
-  Chat history is in memory only; arbitrary shell tools remain disabled.
+  plan_changes previews a bounded change set; later writes must match its exact entries.
+  Potential secret-like data requires a separate host approval before provider disclosure.
+  Candidate rebuilds require a health receipt and a successful --help smoke check before /update.
+  Native chat uses a private bounded checkpoint only for confirmed /update handoff.
+  Checkpoints live under the edit-state directory's sessions/ subdirectory,
+  must be outside the workspace, and are removed on clean exit. Failed workers
+  retain their checkpoint and do not automatically replay tools or model turns.
+  Redirected chat keeps in-memory context and writes a private sanitized journal;
+  /resume restores journal history only, without read snapshots or tool replay.
+  It does not restore approvals, workspace state, or unfinished operations,
+  and does not support hot patching or concurrent chat during a build.
+  Arbitrary shell tools and provider-policy bypass remain disabled.
 "#;
 
 fn main() {
@@ -72,13 +114,30 @@ fn main() {
 
 fn run(args: Vec<String>) -> Result<(), String> {
     match args.as_slice() {
-        [] => agent::interactive()?,
+        [] => start_chat(false)?,
         [command] if command == "--help" || command == "-h" => {
             print!("{HELP}");
             return Ok(());
         }
+        [command] if command == "setup" => setup::run()?,
+        [command] if command == "doctor" => println!("{}", doctor::report(false)?),
+        [command, option] if command == "doctor" && option == "--json" => {
+            println!("{}", doctor::report(true)?);
+        }
+        [command, control, option] if command == "--managed-chat" && option == "--yolo" => {
+            managed_chat(Path::new(control), true)?;
+        }
+        [command, control] if command == "--managed-chat" => {
+            managed_chat(Path::new(control), false)?;
+        }
+        [command, control, option] if command == "--chat-worker" && option == "--yolo" => {
+            chat(true, Some(Path::new(control)))?
+        }
+        [command, control] if command == "--chat-worker" => chat(false, Some(Path::new(control)))?,
+        [command] if command == "--yolo" => start_chat(true)?,
+        [command, option] if command == "chat" && option == "--yolo" => start_chat(true)?,
         [command, prompt] if command == "chat" => println!("{}", ask_model(prompt)?),
-        [command] if command == "chat" => agent::interactive()?,
+        [command] if command == "chat" => start_chat(false)?,
         [command, goal] if command == "improve" => write_proposal(goal)?,
         [command] if command == "rebuild" => rebuild()?,
         _ => return Err(format!("unknown command or arguments\n\n{HELP}")),
@@ -86,7 +145,57 @@ fn run(args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+fn start_chat(yolo: bool) -> Result<(), String> {
+    if !setup::native_terminal(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    ) {
+        return agent::interactive(yolo, None);
+    }
+    {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        let mut output = io::stdout().lock();
+        if let Err(error) = setup::first_run(&mut input, &mut output, true) {
+            eprintln!("setup unavailable: {error}. Local commands remain available.");
+        }
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let control = edits::prepare_directory()?
+        .join("sessions")
+        .join(format!("{stamp}-{}.json", std::process::id()));
+    managed_chat(&control, yolo)
+}
+
+fn chat(yolo: bool, control: Option<&Path>) -> Result<(), String> {
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        tui::run(yolo, control.map(Path::to_path_buf))
+    } else {
+        agent::interactive(yolo, control)
+    }
+}
+
+fn managed_chat(control: &Path, yolo: bool) -> Result<(), String> {
+    session::supervise(
+        &project_root()?,
+        &env::current_exe().map_err(|_| "cannot resolve running executable")?,
+        control,
+        yolo,
+        setup::create_private,
+    )
+}
+
 fn ask_model(prompt: &str) -> Result<String, String> {
+    let findings = egress::findings(&json!([{"role":"user","content":prompt}]), "");
+    if !findings.is_empty() {
+        return Err(format!(
+            "potential secret-like data detected ({}) before provider disclosure; request was not sent",
+            findings.join(", ")
+        ));
+    }
     let response =
         provider::Provider::load()?.request(&[json!({"role":"user","content":prompt})], &[])?;
     extract_text(&response.to_string())
@@ -166,36 +275,79 @@ fn write_proposal(goal: &str) -> Result<(), String> {
 
 fn rebuild() -> Result<(), String> {
     let root = project_root()?;
-    rebuild_at(&root).map(|_| ())
+    rebuild_at_with_deadline(&root, None).map(|_| ())
 }
 
-fn rebuild_at(root: &Path) -> Result<PathBuf, String> {
-    run_cargo(root, &["fmt", "--", "--check"])?;
-    run_cargo(root, &["clippy", "--all-targets", "--", "-D", "warnings"])?;
-    run_cargo(root, &["test"])?;
+pub(crate) fn rebuild_at_with_deadline(
+    root: &Path,
+    deadline: Option<Instant>,
+) -> Result<PathBuf, String> {
+    run_cargo_with_deadline(root, &["fmt", "--", "--check"], deadline)?;
+    run_cargo_with_deadline(
+        root,
+        &[
+            "clippy",
+            "--locked",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        deadline,
+    )?;
+    run_cargo_with_deadline(root, &["test", "--locked", "--all-targets"], deadline)?;
     let running_exe = env::current_exe().unwrap_or_default();
     let candidate_dir = candidate_target_dir(root, &running_exe);
-    run_cargo(root, &["build", "--release", "--target-dir", candidate_dir])?;
+    run_cargo_with_deadline(
+        root,
+        &[
+            "build",
+            "--locked",
+            "--release",
+            "--target-dir",
+            candidate_dir,
+        ],
+        deadline,
+    )?;
     let binary = root.join(candidate_dir).join("release/myharness.exe");
+    let receipt = health::verify_and_record(root, &binary)?;
     println!("rebuild passed: {}", binary.display());
+    println!("candidate health passed: {}", receipt.display());
     println!("The running executable was not replaced; launch the candidate after review.");
     Ok(binary)
 }
 
 fn candidate_target_dir(root: &Path, running_exe: &Path) -> &'static str {
-    let candidate = root.join("target/myharness-build-a");
-    let candidate = candidate.canonicalize().unwrap_or(candidate);
     let running_exe = running_exe
         .canonicalize()
         .unwrap_or_else(|_| running_exe.to_path_buf());
-    if running_exe.starts_with(candidate) {
-        "target/myharness-build-b"
-    } else {
-        "target/myharness-build-a"
+    let supervisor = env::var_os("MYHARNESS_SUPERVISOR_EXE").map(|path| {
+        let path = PathBuf::from(path);
+        path.canonicalize().unwrap_or(path)
+    });
+    for directory in [
+        "target/myharness-build-a",
+        "target/myharness-build-b",
+        "target/myharness-build-c",
+    ] {
+        let path = root.join(directory);
+        let path = path.canonicalize().unwrap_or(path);
+        if !running_exe.starts_with(&path)
+            && !supervisor
+                .as_ref()
+                .is_some_and(|exe| exe.starts_with(&path))
+        {
+            return directory;
+        }
     }
+    unreachable!("two running executables cannot occupy all three candidate directories")
 }
 
-fn run_cargo(root: &Path, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run_cargo_with_deadline(
+    root: &Path,
+    args: &[&str],
+    deadline: Option<Instant>,
+) -> Result<(), String> {
     let cargo = env::var("MYHARNESS_CARGO").unwrap_or_else(|_| "cargo".to_string());
     let mut command = Command::new(cargo);
     command.env_clear();
@@ -225,10 +377,21 @@ fn run_cargo(root: &Path, args: &[&str]) -> Result<(), String> {
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| (1..=3600).contains(value))
         .unwrap_or(300);
-    let result = process::run(
-        command.args(args).current_dir(root),
-        std::time::Duration::from_secs(seconds),
-    )?;
+    let configured_timeout = Duration::from_secs(seconds);
+    let timeout = match deadline {
+        Some(deadline) => {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("turn time budget exceeded before starting Cargo".into());
+            }
+            remaining.min(configured_timeout)
+        }
+        None => configured_timeout,
+    };
+    let result = process::run(command.args(args).current_dir(root), timeout)?;
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err("turn time budget exceeded while running Cargo".into());
+    }
     if !result.status.success() {
         return Err(format!(
             "cargo {:?} failed with {}\nstdout:\n{}\nstderr:\n{}",
@@ -277,7 +440,42 @@ fn truncate(text: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidate_target_dir, extract_text, request_timeout, truncate};
+    use super::{
+        candidate_target_dir, extract_text, request_timeout, run_cargo_with_deadline, truncate,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn rebuild_avoids_both_worker_and_supervisor_candidates() {
+        if std::env::var_os("MYHARNESS_CANDIDATE_TEST_CHILD").is_some() {
+            let root = std::path::Path::new(r"D:\myharness");
+            let worker = root.join("target/myharness-build-a/release/myharness.exe");
+            assert_eq!(
+                candidate_target_dir(root, &worker),
+                "target/myharness-build-c"
+            );
+            return;
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::rebuild_avoids_both_worker_and_supervisor_candidates",
+                "--nocapture",
+            ])
+            .env("MYHARNESS_CANDIDATE_TEST_CHILD", "1")
+            .env(
+                "MYHARNESS_SUPERVISOR_EXE",
+                r"D:\myharness\target\myharness-build-b\release\myharness.exe",
+            )
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 
     #[test]
     fn rebuild_resolves_canonical_paths_before_choosing_a_candidate() {
@@ -343,5 +541,18 @@ mod tests {
     #[test]
     fn truncates_error_bodies() {
         assert_eq!(truncate("abcdef", 3), "abc…");
+    }
+    #[test]
+    fn cargo_deadline_rejects_before_spawn() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let result = run_cargo_with_deadline(
+            root,
+            &["--version"],
+            Some(Instant::now() - Duration::from_secs(1)),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "turn time budget exceeded before starting Cargo"
+        );
     }
 }

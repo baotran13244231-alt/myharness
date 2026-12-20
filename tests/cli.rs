@@ -38,6 +38,76 @@ fn help_explains_the_three_commands() {
 }
 
 #[test]
+fn doctor_json_reports_capabilities_without_provider_secret() {
+    let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/test-work/doctor-{}", std::process::id()));
+    let project = make_test_project(&temp);
+    let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
+        .args(["doctor", "--json"])
+        .env("MYHARNESS_PROJECT_DIR", &project)
+        .env("MYHARNESS_STATE_DIR", temp.join("state"))
+        .env("MYHARNESS_API_KEY", "synthetic-doctor-secret")
+        .env("MYHARNESS_MODEL", "fixture-model")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(output.contains("plan_changes"));
+    assert!(output.contains("fixture-model"));
+    assert!(!output.contains("synthetic-doctor-secret"));
+    std::fs::remove_dir_all(temp).ok();
+}
+
+#[test]
+fn doctor_marks_stored_credentials_unconfigured_for_base_url_override() {
+    let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "target/test-work/doctor-base-override-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&temp).unwrap();
+    let project = make_test_project(&temp);
+    let config = temp.join("provider.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "base_url": "https://stored.example.com/v1",
+            "model": "fixture-model",
+            "api_key": "synthetic-stored-key",
+            "api_mode": "chat_completions",
+            "extra_headers": {},
+            "extra_body": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
+        .args(["doctor", "--json"])
+        .env("MYHARNESS_PROJECT_DIR", &project)
+        .env("MYHARNESS_STATE_DIR", temp.join("state"))
+        .env("MYHARNESS_CONFIG", &config)
+        .env("MYHARNESS_BASE_URL", "https://override.example.com/v1")
+        .env_remove("MYHARNESS_API_KEY")
+        .env_remove("MYHARNESS_MODEL")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["provider"]["configured"], false);
+    assert_eq!(report["provider"]["key_present"], true);
+    assert_eq!(report["provider"]["model"], "fixture-model");
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("synthetic-stored-key"));
+    std::fs::remove_dir_all(temp).ok();
+}
+
+#[test]
 fn chat_without_credentials_fails_without_echoing_secrets() {
     let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
         .args(["chat", "hello"])
@@ -68,13 +138,21 @@ fn rebuild_runs_tests_and_builds_a_release_candidate() {
     std::fs::create_dir_all(&temp).unwrap();
     let project = make_test_project(&temp);
     let fake_cargo = temp.join("fake-cargo.cmd");
-    std::fs::write(&fake_cargo, "@echo off\r\necho %*>>\"%MYHARNESS_TEST_LOG%\"\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%4\\release\" 2>nul & echo test>\"%MYHARNESS_PROJECT_DIR%\\%4\\release\\myharness.exe\")\r\nexit /b 0\r\n").unwrap();
+    std::fs::write(
+        &fake_cargo,
+        format!(
+            "@echo off\r\necho %*>>\"%MYHARNESS_TEST_LOG%\"\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & copy /b \"{}\" \"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\" >nul)\r\nexit /b 0\r\n",
+            env!("CARGO_BIN_EXE_myharness")
+        ),
+    )
+    .unwrap();
     let log = temp.join("calls.log");
     let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
         .arg("rebuild")
         .env("MYHARNESS_PROJECT_DIR", &project)
         .env("MYHARNESS_CARGO", &fake_cargo)
         .env("MYHARNESS_TEST_LOG", &log)
+        .env("MYHARNESS_STATE_DIR", temp.join("state"))
         .output()
         .unwrap();
     assert!(
@@ -88,14 +166,14 @@ fn rebuild_runs_tests_and_builds_a_release_candidate() {
         &lines[..3],
         [
             "fmt -- --check",
-            "clippy --all-targets -- -D warnings",
-            "test",
+            "clippy --locked --all-targets -- -D warnings",
+            "test --locked --all-targets",
         ]
     );
     let build_call = lines[3];
     assert_eq!(
         build_call,
-        "build --release --target-dir target/myharness-build-a"
+        "build --locked --release --target-dir target/myharness-build-a"
     );
     let stdout = String::from_utf8_lossy(&result.stdout);
     let candidate_binary = stdout
@@ -111,7 +189,7 @@ fn rebuild_runs_tests_and_builds_a_release_candidate() {
     assert!(String::from_utf8_lossy(&result.stdout).contains("not replaced"));
     assert_eq!(
         std::fs::read(candidate.join("release/myharness.exe")).unwrap(),
-        b"test\r\n"
+        std::fs::read(env!("CARGO_BIN_EXE_myharness")).unwrap()
     );
     std::fs::remove_dir_all(candidate).ok();
     std::fs::remove_dir_all(temp).ok();
@@ -141,11 +219,49 @@ fn rebuild_does_not_build_when_tests_fail() {
         calls.lines().collect::<Vec<_>>(),
         [
             "fmt -- --check",
-            "clippy --all-targets -- -D warnings",
-            "test",
+            "clippy --locked --all-targets -- -D warnings",
+            "test --locked --all-targets",
         ]
     );
     std::fs::remove_dir_all(temp).ok();
+}
+
+#[test]
+fn synthetic_candidate_environment_cannot_bypass_health_check() {
+    let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "target/test-work/myharness-synthetic-health-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&temp).unwrap();
+    let project = make_test_project(&temp);
+    let fake = temp.join("fake-cargo.cmd");
+    std::fs::write(
+        &fake,
+        "@echo off\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & echo invalid>\"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\")\r\nexit /b 0\r\n",
+    )
+    .unwrap();
+    let state = temp.join("state");
+    let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
+        .arg("rebuild")
+        .env("MYHARNESS_PROJECT_DIR", &project)
+        .env("MYHARNESS_CARGO", &fake)
+        .env("MYHARNESS_STATE_DIR", &state)
+        .env("MYHARNESS_ALLOW_SYNTHETIC_CANDIDATE", "1")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        output.contains("candidate health check failed")
+            || output.contains("cannot resolve candidate"),
+        "{output}"
+    );
+    assert!(!state.join("candidates/synthetic.json").exists());
+    std::fs::remove_dir_all(temp).unwrap();
 }
 
 fn make_test_project(temp: &std::path::Path) -> std::path::PathBuf {
@@ -166,11 +282,19 @@ fn rebuild_strips_credentials_from_the_child_environment() {
         .join(format!("target/test-work/build-env-{}", std::process::id()));
     let project = make_test_project(&temp);
     let fake = temp.join("fake-cargo.cmd");
-    std::fs::write(&fake, "@echo off\r\nif defined MYHARNESS_API_KEY exit /b 91\r\nif defined HERMES_CUSTOM_TEST_API_KEY exit /b 92\r\nexit /b 0\r\n").unwrap();
+    std::fs::write(
+        &fake,
+        format!(
+            "@echo off\r\nif defined MYHARNESS_API_KEY exit /b 91\r\nif defined HERMES_CUSTOM_TEST_API_KEY exit /b 92\r\nif \"%1\"==\"build\" (mkdir \"%MYHARNESS_PROJECT_DIR%\\%5\\release\" 2>nul & copy /b \"{}\" \"%MYHARNESS_PROJECT_DIR%\\%5\\release\\myharness.exe\" >nul)\r\nexit /b 0\r\n",
+            env!("CARGO_BIN_EXE_myharness")
+        ),
+    )
+    .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_myharness"))
         .arg("rebuild")
         .env("MYHARNESS_PROJECT_DIR", &project)
         .env("MYHARNESS_CARGO", &fake)
+        .env("MYHARNESS_STATE_DIR", temp.join("state"))
         .env("MYHARNESS_API_KEY", "synthetic-secret")
         .env("HERMES_CUSTOM_TEST_API_KEY", "synthetic-secret")
         .output()

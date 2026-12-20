@@ -1,6 +1,6 @@
 # myharness documentation index
 
-Updated: 2026-12-11. Status: labelled terminal chat, approved source-edit/create/browse tools and fixed formatting/checks are implemented. The saved Chat Completions route passes a genuine synthetic read/edit/test/build/candidate round trip with the new layout. See README.md and CHANGELOG.md for exact receipts and limits. Earlier XingchiAPI access was blocked by client policy. Full conversation resume, arbitrary shell and a desktop GUI remain deferred.
+Updated: 2026-12-19. Status: labelled terminal chat, approved source-edit/create/browse tools, change-plan previews, bounded turn budgets, redacted egress checks, durable sanitized event journals with safe unresolved-call recovery, capability diagnostics and candidate health receipts are implemented in the working tree. Full token-aware compaction, arbitrary shell and a desktop GUI remain deferred.
 
 | doc_id | Document | Purpose |
 | --- | --- | --- |
