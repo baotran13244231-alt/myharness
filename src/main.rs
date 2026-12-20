@@ -14,6 +14,7 @@ mod edits;
 mod egress;
 mod events;
 mod extensions;
+mod freehand;
 mod health;
 mod process;
 mod provider;
@@ -29,6 +30,7 @@ USAGE:
   myharness                    interactive chat (same as myharness chat)
   myharness --yolo             preauthorize allowed tools in this workspace only
   myharness chat "prompt"       one response, without tools
+  myharness freehand            opt-in native shell with approval for each command/context
   myharness setup               add a private provider locally (hidden key; no API request)
   myharness doctor [--json]     show read-only capabilities and health metadata
   myharness improve "goal"      save an improvement proposal
@@ -102,7 +104,12 @@ SAFETY:
   /resume restores journal history only, without read snapshots or tool replay.
   It does not restore approvals, workspace state, or unfinished operations,
   and does not support hot patching or concurrent chat during a build.
-  Arbitrary shell tools and provider-policy bypass remain disabled.
+  FreeHand is an opt-in native shell: PowerShell on Windows, bash elsewhere.
+  It is not a sandbox; shell writes have no receipts or automatic rollback.
+  Each shell command and context update requires host approval.
+  Its meter reports context bytes, request count and elapsed time, not tokens or cost.
+  Ordinary chat remains the default and has no free shell access.
+  Provider-policy bypass remains disabled.
 "#;
 
 fn main() {
@@ -120,6 +127,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             return Ok(());
         }
         [command] if command == "setup" => setup::run()?,
+        [command] if command == "freehand" => freehand::run()?,
         [command] if command == "doctor" => println!("{}", doctor::report(false)?),
         [command, option] if command == "doctor" && option == "--json" => {
             println!("{}", doctor::report(true)?);
