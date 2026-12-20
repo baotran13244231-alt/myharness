@@ -16,13 +16,15 @@ related: [QT-001, REF-001]
 
 ## Product boundary
 
-A single-user terminal coding agent for a selected trusted project. The CLI implements Responses/Chat Completions chat, approved source discovery/read/change-plan/exact-edit/new-file tools, fixed formatting, candidate health receipts and a separate proposal-only `improve` command. A private append-only event journal supports explicit sanitized history resume. This is a new application, not a Hermes fork or permission to import personal memory or additional configuration.
+A single-user terminal coding agent for a selected trusted project. Normal chat is the default and implements Responses/Chat Completions chat, approved source discovery/read/change-plan/exact-edit/new-file tools, fixed formatting, candidate health receipts and a separate proposal-only `improve` command. The opt-in `myharness freehand` mode exposes exactly one model tool, `shell`, using native PowerShell on Windows and Bash elsewhere. Every command and context update requires host approval. Its shell is unsandboxed, uses a reduced child environment that omits `MYHARNESS_API_KEY` but can still read secrets from disk, and permits writes without source-tool receipts or automatic rollback. FreeHand context has no session resume.
 
 First release target: native Windows CLI, one remote provider, one session at a time. Linux is a later portability check, not a current support claim. No local model requirement.
 
 ## Runtime path
 
 Current path: user input -> bounded agent loop -> egress scan -> provider request -> validated tool call -> host authorization/budget -> tool execution -> durable event record -> next provider request or final answer. `/rebuild` invokes the same approved local tool without a model request.
+
+FreeHand uses the same provider loop with one serial `shell` call per response. A timeout is 1–300 seconds; a timeout returns an explicit unknown-outcome warning because a command may have changed files before stopping. After approval, nonempty context replaces earlier conversation while retaining the current user request and the tool call/result exchange; empty context preserves history. The meter reports context bytes, request count and elapsed seconds, not tokens or cost. `/rebuild` reuses the fixed Cargo gates and writes a separate candidate without replacing the running process.
 
 The loop defaults to 32 requests per turn (MYHARNESS_MAX_STEPS: 1–128), accepts at most eight tool calls in one provider response, validates the complete batch and unique call IDs before dispatch, then executes calls serially through host authorization and budgets. An interrupted in-memory turn blocks new model requests until /clear. Explicit /resume validates call/result pairs, skips empty new journals, omits unresolved calls with an unknown-outcome warning, and never replays them. /clear also discards read-before-edit snapshots.
 
@@ -40,6 +42,7 @@ Use the selected library's bounded tool loop if it exposes a verified pre-dispat
 - Conversational style is requested in the shared provider instruction: plain text, without Markdown decoration. It applies to user-facing replies, not exact file/tool payloads, and is not a deterministic output filter. Source edits and builds can run while the existing executable stays open; activation still requires manually launching the candidate.
 - Model integration (src/provider.rs): private app-owned provider JSON with environment overrides; Responses JSON/completed event streams or non-streaming Chat Completions over curl.exe. The Chat Completions adapter translates tool_calls batches of up to eight into the same internal items; the host validates the complete batch and executes calls serially. Legacy function_call, images and audio are unsupported. Stored credentials are not sent to an environment-overridden endpoint without an explicit key override. Client-policy failures are surfaced, not bypassed. Exact setup and protocol limits are canonical in README.md.
 - Policy/tools (`src/tools.rs`): strict schemas, canonical path confinement, bounded source allowlist, approval, read snapshots, change plans and aggregate turn budgets. Tools: `list_files`, `read_file`, `plan_changes`, `edit_file`, `create_file`, `format`, `rebuild`. No arbitrary shell or credential-file editor.
+- FreeHand shell (`src/freehand.rs`): one approved native shell command or context update, reduced environment, 1–300 second timeout, bounded output, and no receipt/rollback for shell writes. It is deliberately outside the normal source allowlist and is not a sandbox.
 - Edit evidence (`src/edits.rs`): private flushed before/after intents and applied receipts; startup warnings for unknown-outcome pending receipts. Never automatically replays or rolls back source. This small evidence store is not a session database.
 - Build lifecycle (`src/process.rs`): restricted child environment is selected by the caller; output is bounded, commands time out, and Windows Job Objects own attached descendants. Failed Cargo gates return bounded stdout/stderr to the model for repairs. Separately approved `format` may change every Rust source file without individual edit receipts and clears snapshots. This is not an isolation backend.
 - Event store (src/events.rs): private append-only JSONL snapshots with bounded, sanitized history. Explicit resume validates tool associations, skips empty journals, and removes incomplete calls while warning that their side effects may have unknown outcomes; tools are never replayed. Redirected chat resumes from its event directory; managed/native chat searches its private session sidecars and skips the current empty journal. SQLite remains a future choice if query/concurrency requirements justify a dependency.
@@ -64,7 +67,7 @@ Keep a single Cargo package. The implemented modules above cover the current sli
 9. Do not automatically retry edits, process execution, or remote writes after an ambiguous failure. Provider retries must not redispatch previously executed tools.
 10. Cancellation must terminate the complete owned process tree. On Windows investigate Job Objects; killing only the immediate child is insufficient.
 11. Read-only network operations can still disclose data. MCP server selection and provider consent are separate from file-write permission.
-12. Compaction preserves system policy, tool-call/result relationships, and unresolved action state. Preserve raw local history subject to an explicit retention policy; compaction is not lossless recall.
+12. Normal compaction preserves system policy, tool-call/result relationships, and unresolved action state. FreeHand context replacement preserves the current request and tool exchange but is not session persistence or lossless recall.
 
 ## Persistence model
 

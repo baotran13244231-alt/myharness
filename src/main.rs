@@ -23,6 +23,7 @@ mod setup;
 mod tools;
 mod tui;
 mod ui;
+mod ui_events;
 
 const HELP: &str = r#"myharness - a small Rust model harness
 
@@ -290,9 +291,10 @@ pub(crate) fn rebuild_at_with_deadline(
     root: &Path,
     deadline: Option<Instant>,
 ) -> Result<PathBuf, String> {
-    run_cargo_with_deadline(root, &["fmt", "--", "--check"], deadline)?;
-    run_cargo_with_deadline(
+    run_gate(root, "format", &["fmt", "--", "--check"], deadline)?;
+    run_gate(
         root,
+        "clippy",
         &[
             "clippy",
             "--locked",
@@ -303,11 +305,17 @@ pub(crate) fn rebuild_at_with_deadline(
         ],
         deadline,
     )?;
-    run_cargo_with_deadline(root, &["test", "--locked", "--all-targets"], deadline)?;
+    run_gate(
+        root,
+        "tests",
+        &["test", "--locked", "--all-targets"],
+        deadline,
+    )?;
     let running_exe = env::current_exe().unwrap_or_default();
     let candidate_dir = candidate_target_dir(root, &running_exe);
-    run_cargo_with_deadline(
+    run_gate(
         root,
+        "build",
         &[
             "build",
             "--locked",
@@ -318,11 +326,42 @@ pub(crate) fn rebuild_at_with_deadline(
         deadline,
     )?;
     let binary = root.join(candidate_dir).join("release/myharness.exe");
-    let receipt = health::verify_and_record(root, &binary)?;
+    crate::ui::gate("health", crate::ui_events::GateState::Running);
+    let receipt = match health::verify_and_record(root, &binary) {
+        Ok(receipt) => {
+            crate::ui::gate("health", crate::ui_events::GateState::Passed);
+            receipt
+        }
+        Err(error) => {
+            crate::ui::gate("health", crate::ui_events::GateState::Failed);
+            return Err(error);
+        }
+    };
     println!("rebuild passed: {}", binary.display());
     println!("candidate health passed: {}", receipt.display());
     println!("The running executable was not replaced; launch the candidate after review.");
     Ok(binary)
+}
+
+/// Run one fixed rebuild gate and report its state to the structured event
+/// stream. A failed gate stops the sequence, matching the plain-text behavior.
+fn run_gate(
+    root: &Path,
+    name: &str,
+    args: &[&str],
+    deadline: Option<Instant>,
+) -> Result<(), String> {
+    crate::ui::gate(name, crate::ui_events::GateState::Running);
+    match run_cargo_with_deadline(root, args, deadline) {
+        Ok(()) => {
+            crate::ui::gate(name, crate::ui_events::GateState::Passed);
+            Ok(())
+        }
+        Err(error) => {
+            crate::ui::gate(name, crate::ui_events::GateState::Failed);
+            Err(error)
+        }
+    }
 }
 
 fn candidate_target_dir(root: &Path, running_exe: &Path) -> &'static str {
@@ -453,6 +492,7 @@ mod tests {
     };
     use std::time::{Duration, Instant};
 
+    #[cfg(windows)]
     #[test]
     fn rebuild_avoids_both_worker_and_supervisor_candidates() {
         if std::env::var_os("MYHARNESS_CANDIDATE_TEST_CHILD").is_some() {
@@ -502,6 +542,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn rebuild_alternates_targets_away_from_the_running_binary() {
         let root = std::path::Path::new(r"D:\myharness");

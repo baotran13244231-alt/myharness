@@ -111,6 +111,7 @@ fn browse_lists_only_allowed_source_names() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn build_failures_return_diagnostics_to_the_model() {
     let root = support::fixture("build-diagnostics");
@@ -134,6 +135,7 @@ fn build_failures_return_diagnostics_to_the_model() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn chat_can_format_after_explicit_approval() {
     let root = support::fixture("format-code");

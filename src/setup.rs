@@ -112,7 +112,7 @@ fn wizard(input: &mut impl BufRead, output: &mut impl Write, terminal: bool) -> 
     crate::ui::system(output, "API key (hidden in a native Windows terminal):")
         .map_err(|_| "cannot display setup".to_string())?;
     let key = field(input, output, "");
-    drop(echo);
+    let _ = echo;
     writeln!(output).map_err(|_| "cannot display setup".to_string())?;
     let Some(key) = key? else {
         return cancelled(output);

@@ -8,10 +8,22 @@ Describe a fix or feature in chat, review the proposed changes, then approve rea
 
 The first-use setup wizard, prompt-only workspace extensions, YOLO launch mode and managed candidate handoff are implemented in the current source. Use the manual private configuration below when setup is unavailable.
 
-Status: chat can browse, read, plan, edit and create source files, format Rust, and test/build a health-checked separate candidate. A private append-only event journal supports explicit /resume; it restores sanitized history and never replays tools. doctor --json reports capabilities without credentials. Arbitrary shell and automatic candidate activation remain disabled. Earlier XingchiAPI access was blocked by client policy; this increment does not change credentials or impersonate another client.
+Status: normal chat remains the default and can browse, read, plan, edit and create source files, format Rust, and test/build a health-checked separate candidate. A private append-only event journal supports explicit `/resume`; it restores sanitized history and never replays tools. `doctor --json` reports capabilities without credentials. The separate, opt-in `myharness freehand` mode exposes an approved shell; it does not change normal chat's default tools or approval flow. Automatic candidate activation remains disabled. Earlier XingchiAPI access was blocked by client policy; this increment does not change credentials or impersonate another client.
 
 Run commands from your cloned repository directory. The verified target is native Windows, with Rust/Cargo, Clippy, rustfmt, the `x86_64-pc-windows-gnu` toolchain and `curl.exe` on PATH. Linux and macOS have not been verified.
 Project/package/binary name: `myharness`. Preserve the directory capitalization supplied by the owner.
+
+## FreeHand mode
+
+Start the opt-in mode with `myharness freehand` (or `myharness.exe freehand` on Windows). Running `myharness` without that subcommand still opens normal chat. FreeHand exposes exactly one model tool, `shell`: it runs native PowerShell on Windows and Bash elsewhere.
+
+Every shell command and context update requires host approval. The shell is **not sandboxed** and can use the account's filesystem and network permissions. Its child environment is reduced and omits `MYHARNESS_API_KEY`, but an approved command can still read credentials from files on disk. Shell writes do not create the source tools' receipts and have no automatic rollback.
+
+Commands accept a timeout from 1 to 300 seconds. If a command times out, the result warns that its outcome is unknown because it may have changed files before stopping; inspect the workspace before retrying. A successful approved call with nonempty `context` replaces earlier conversation history while keeping the current user request and the tool call/result exchange. Empty context preserves the history. FreeHand does not resume saved sessions.
+
+The `/rebuild` command uses the existing fixed Cargo gates and builds a separate candidate; it does not replace or restart the running process. The meter reports context bytes, request count and elapsed time, not token usage or cost.
+
+Task 1–3 verification recorded six synthetic FreeHand tests within 175 passing tests, plus passing formatting and Clippy checks. No live FreeHand smoke is claimed. This Linux documentation pass does not run the PowerShell-based FreeHand test suite.
 
 ## Start here
 

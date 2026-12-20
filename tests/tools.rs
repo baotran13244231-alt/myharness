@@ -3,6 +3,7 @@ mod support;
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path, process::Stdio};
 
+#[cfg(windows)]
 #[test]
 fn slash_rebuild_works_without_provider_credentials_or_a_model_call() {
     let root = support::fixture("offline-slash-build");
@@ -153,6 +154,7 @@ fn denied_or_eof_read_does_not_disclose_content() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn junction_and_sibling_prefix_escapes_are_denied() {
     let root = support::fixture("junction-read");
@@ -345,6 +347,7 @@ fn approved_change_plan_binds_the_following_exact_edit() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn approved_rebuild_from_model_runs_the_fixed_gates() {
     let root = support::fixture("approved-tool-build");

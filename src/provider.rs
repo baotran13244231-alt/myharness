@@ -172,14 +172,15 @@ impl Provider {
                 ));
             }
         }
-        let mut child = Command::new("curl.exe")
+        let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+        let mut child = Command::new(curl)
             .args(["--config", "-"])
             .env_remove("MYHARNESS_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|_| "cannot start curl.exe; install curl or add it to PATH")?;
+            .map_err(|_| format!("cannot start {curl}; install curl or add it to PATH"))?;
         if child
             .stdin
             .take()

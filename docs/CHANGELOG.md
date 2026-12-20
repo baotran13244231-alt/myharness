@@ -1,5 +1,11 @@
 # Project changelog
 
+## 2026-12-20 — Task 4 FreeHand documentation
+
+Updated README.md, README.vi.md, docs/INDEX.md, docs/CHANGE-MAP.md, docs/knowledge/architecture.md and docs/procedures/build-plan.md for the completed opt-in `myharness freehand` mode. The documentation now states that normal chat remains the default; FreeHand exposes one native PowerShell/Bash shell; every command and context update needs approval; the shell is unsandboxed; its reduced environment omits `MYHARNESS_API_KEY` while approved commands can still read secrets from disk; shell writes have no source receipt or rollback; timeouts are 1–300 seconds and timeout results warn that the outcome is unknown; approved nonempty context replaces earlier history while retaining the current request and tool exchange; `/rebuild` uses fixed Cargo gates and a separate candidate without replacing the running process; the meter is context bytes, request count and elapsed time; and FreeHand has no session resume.
+
+Task 1–3 verification recorded 6 synthetic FreeHand tests and 175 total tests passing, with formatting and Clippy passing. No live FreeHand smoke is claimed. This Linux documentation pass did not run the PowerShell-based `tests/freehand.rs` suite.
+
 ## 2026-12-19 - Default-location setup regression fixed
 
 The synthetic `LOCALAPPDATA` in `setup_default_location_saves_under_local_app_data` now points at the test fixture's writable volume instead of creating a child beneath the host's real C: `LOCALAPPDATA`. The test still removes `MYHARNESS_CONFIG` and verifies that setup derives and writes `%LOCALAPPDATA%\myharness\provider.json`; production path resolution is unchanged.

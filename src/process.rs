@@ -53,7 +53,7 @@ fn run_inner(
         }
     };
     // Closing the job also stops descendants that outlive the direct command.
-    drop(job);
+    let _ = job;
     let _ = child.wait();
     let stdout = out.join().map_err(|_| "build stdout reader panicked")??;
     let stderr = err.join().map_err(|_| "build stderr reader panicked")??;

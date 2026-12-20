@@ -172,6 +172,7 @@ impl State {
         if self.yolo_root.is_some() {
             crate::ui::system(output, &format!("YOLO auto-approved: {description}"))
                 .map_err(|error| error.to_string())?;
+            crate::ui::auto_approval(description);
             Ok(true)
         } else {
             approve(input, output, description)
@@ -373,23 +374,28 @@ pub fn execute(
                 }
                 writeln!(output, "\nChange plan: {}", json!(summary))
                     .map_err(|error| error.to_string())?;
+                crate::ui::detail(&format!("Change plan: {}", json!(summary)));
                 for change in &changes {
                     writeln!(output, "- {} {}", change.operation, json!(change.path))
                         .map_err(|error| error.to_string())?;
+                    crate::ui::detail(&format!("- {} {}", change.operation, json!(change.path)));
                     if let (Some(old), Some(new)) = (&change.old_text, &change.new_text) {
                         for line in old.lines() {
                             writeln!(output, "  - {}", json!(line))
                                 .map_err(|error| error.to_string())?;
+                            crate::ui::detail(&format!("  - {}", json!(line)));
                         }
                         for line in new.lines() {
                             writeln!(output, "  + {}", json!(line))
                                 .map_err(|error| error.to_string())?;
+                            crate::ui::detail(&format!("  + {}", json!(line)));
                         }
                     }
                 }
                 if !tests.is_empty() {
                     writeln!(output, "Tests after the plan: {}", json!(tests))
                         .map_err(|error| error.to_string())?;
+                    crate::ui::detail(&format!("Tests after the plan: {}", json!(tests)));
                 }
                 if !state.authorize(root, input, output, "Approve this complete change plan? Each file will still be checked for stale content before it is written.")? {
                     return Err("denied by user; no change plan was stored".into());
@@ -591,9 +597,11 @@ pub fn execute(
                 }
                 writeln!(output, "\nApply edit: {}", target.display())
                     .map_err(|e| e.to_string())?;
+                crate::ui::detail(&format!("Apply edit: {}", target.display()));
                 for (prefix, text) in [("-", old), ("+", new)] {
                     for line in text.split('\n') {
                         writeln!(output, "{prefix} {}", json!(line)).map_err(|e| e.to_string())?;
+                        crate::ui::detail(&format!("{prefix} {}", json!(line)));
                     }
                 }
                 if !state.authorize(
@@ -612,6 +620,7 @@ pub fn execute(
                 let receipt = crate::edits::begin(root, path, Some(&before), &after)?;
                 writeln!(output, "Edit receipt: {}", receipt.display())
                     .map_err(|e| e.to_string())?;
+                crate::ui::detail(&format!("Edit receipt: {}", receipt.display()));
                 replace_file(&target, &after, false)?;
                 state.reads.remove(&target);
                 let receipt = complete_receipt(state, &receipt)?;
@@ -633,8 +642,10 @@ pub fn execute(
                 let target = new_source_path(root, path)?;
                 writeln!(output, "\nCreate file: {}", target.display())
                     .map_err(|e| e.to_string())?;
+                crate::ui::detail(&format!("Create file: {}", target.display()));
                 for line in text.split('\n') {
                     writeln!(output, "+ {}", json!(line)).map_err(|e| e.to_string())?;
+                    crate::ui::detail(&format!("+ {}", json!(line)));
                 }
                 if !state.authorize(
                     root,
@@ -659,6 +670,7 @@ pub fn execute(
                 let receipt = crate::edits::begin(root, path, None, text)?;
                 writeln!(output, "Edit receipt: {}", receipt.display())
                     .map_err(|e| e.to_string())?;
+                crate::ui::detail(&format!("Edit receipt: {}", receipt.display()));
                 fs::create_dir_all(target.parent().ok_or("missing parent")?)
                     .map_err(|_| "cannot create source directory")?;
                 replace_file(&target, text, true)?;
@@ -682,14 +694,14 @@ pub fn approve(
     writeln!(output, "\n{description}\nApprove? [y/N]")
         .and_then(|_| output.flush())
         .map_err(|error| error.to_string())?;
+    crate::ui::approval_pending(description);
     let mut reply = String::new();
     input
         .read_line(&mut reply)
         .map_err(|error| error.to_string())?;
-    Ok(matches!(
-        reply.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    ))
+    let approved = matches!(reply.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+    crate::ui::approval_decision(approved);
+    Ok(approved)
 }
 
 fn consume_plan(state: &mut State, path: &str, operation: &str) {

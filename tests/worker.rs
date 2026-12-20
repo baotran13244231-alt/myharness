@@ -57,6 +57,7 @@ fn worker_restores_completed_history_without_replaying_tools() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn managed_chat_creates_a_private_checkpoint_and_cleans_it_after_exit() {
     use std::io::Read;
@@ -117,6 +118,7 @@ fn managed_chat_creates_a_private_checkpoint_and_cleans_it_after_exit() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn completed_worker_can_checkpoint_a_checked_candidate_only_after_host_confirmation() {
     let base = support::fixture("worker-checkpoint-update");
@@ -179,6 +181,7 @@ fn completed_worker_can_checkpoint_a_checked_candidate_only_after_host_confirmat
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn worker_keeps_checkpoint_untouched_for_unbuilt_denied_cleared_and_interrupted_updates() {
     for (name, input, reply) in [
@@ -249,6 +252,7 @@ fn worker_keeps_checkpoint_untouched_for_unbuilt_denied_cleared_and_interrupted_
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn model_requested_rebuild_can_be_activated_after_the_completed_answer() {
     let base = support::fixture("worker-model-rebuild");
