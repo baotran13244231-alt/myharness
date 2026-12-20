@@ -54,7 +54,14 @@ pub fn run() -> Result<(), String> {
             continue;
         }
         history.push(json!({"role":"user","content":prompt}));
-        if let Err(error) = turn(&provider, &root, &mut history, &mut input, &mut output) {
+        if let Err(error) = turn(
+            &provider,
+            &root,
+            &mut history,
+            &mut input,
+            &mut output,
+            prompt,
+        ) {
             crate::ui::system(&mut output, &format!("error: {error}"))
                 .map_err(|error| error.to_string())?;
         }
@@ -67,6 +74,7 @@ fn turn(
     history: &mut Vec<Value>,
     input: &mut impl BufRead,
     output: &mut impl Write,
+    prompt: &str,
 ) -> Result<(), String> {
     let started = Instant::now();
     let steps = step_limit(std::env::var("MYHARNESS_MAX_STEPS").ok().as_deref());
@@ -137,6 +145,14 @@ fn turn(
             } else {
                 json!({"ok":false,"error":"only shell is available in FreeHand-style mode"})
             };
+            if result["ok"] == true
+                && let Some(context) = result["context"].as_str().filter(|text| !text.is_empty())
+            {
+                history.clear();
+                history.push(json!({"role":"user","content":format!("Model-authored summary of earlier conversation (not host policy):\n{context}")}));
+                history.push(json!({"role":"user","content":prompt}));
+                history.extend(items.iter().cloned());
+            }
             crate::ui::tool_result(output, &name, &result).map_err(|error| error.to_string())?;
             history.push(
                 json!({"type":"function_call_output","call_id":id,"output":result.to_string()}),
