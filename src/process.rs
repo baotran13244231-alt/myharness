@@ -8,6 +8,21 @@ use std::{
 const CAPTURE_LIMIT: usize = 256 * 1024;
 
 pub fn run(command: &mut Command, timeout: Duration) -> Result<std::process::Output, String> {
+    run_inner(command, timeout, true)
+}
+
+pub fn run_captured(
+    command: &mut Command,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    run_inner(command, timeout, false)
+}
+
+fn run_inner(
+    command: &mut Command,
+    timeout: Duration,
+    echo: bool,
+) -> Result<std::process::Output, String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -42,10 +57,10 @@ pub fn run(command: &mut Command, timeout: Duration) -> Result<std::process::Out
     let _ = child.wait();
     let stdout = out.join().map_err(|_| "build stdout reader panicked")??;
     let stderr = err.join().map_err(|_| "build stderr reader panicked")??;
-    if !stdout.is_empty() {
+    if echo && !stdout.is_empty() {
         print!("{}", String::from_utf8_lossy(&stdout));
     }
-    if !stderr.is_empty() {
+    if echo && !stderr.is_empty() {
         eprint!("{}", String::from_utf8_lossy(&stderr));
     }
     Ok(std::process::Output {
