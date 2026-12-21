@@ -47,13 +47,15 @@ fn run_inner(
             Ok(Some(status)) => break Ok(status),
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
+                job.terminate();
                 break Err("build command timed out; owned process tree terminated".to_string());
             }
             Err(error) => break Err(format!("wait for build command: {error}")),
         }
     };
-    // Closing the job also stops descendants that outlive the direct command.
-    let _ = job;
+    // Stop owned descendants before waiting or joining pipe readers; they can
+    // otherwise keep inherited stdout/stderr handles open after the parent exits.
+    drop(job);
     let _ = child.wait();
     let stdout = out.join().map_err(|_| "build stdout reader panicked")??;
     let stderr = err.join().map_err(|_| "build stderr reader panicked")??;
@@ -130,11 +132,18 @@ unsafe extern "system" {
         length: u32,
     ) -> i32;
     fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+    fn TerminateJobObject(job: *mut c_void, exit_code: u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
 #[cfg(windows)]
 impl Job {
+    fn terminate(&self) {
+        unsafe {
+            TerminateJobObject(self.0, 1);
+        }
+    }
+
     fn attach(child: &Child) -> Result<Self, String> {
         // Windows closes these handles even if the foreground harness is cancelled.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -174,6 +183,8 @@ impl Drop for Job {
 struct Job;
 #[cfg(not(windows))]
 impl Job {
+    fn terminate(&self) {}
+
     fn attach(_: &Child) -> Result<Self, String> {
         Err("build process containment is currently Windows-only".into())
     }
