@@ -20,6 +20,7 @@ fn run(root: &std::path::Path, base: &str, input: &[u8]) -> std::process::Output
     child.wait_with_output().unwrap()
 }
 
+#[cfg(windows)]
 #[test]
 fn one_shell_tool_executes_an_approved_command_in_the_workspace() {
     let root = support::fixture("freehand-shell");
@@ -173,6 +174,7 @@ fn invalid_timeout_is_rejected_before_approval() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn failing_command_returns_its_exit_code_and_diagnostics_without_compacting() {
     let root = support::fixture("freehand-failure");
@@ -197,6 +199,7 @@ fn failing_command_returns_its_exit_code_and_diagnostics_without_compacting() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn timeout_stops_a_command_and_returns_an_unknown_outcome_warning() {
     let root = support::fixture("freehand-timeout");

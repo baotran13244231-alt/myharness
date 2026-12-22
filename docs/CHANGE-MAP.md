@@ -2,6 +2,7 @@
 
 | Source | Affected files | Required action |
 | --- | --- | --- |
+| src/freehand.rs and opt-in shell/context mode | src/provider.rs, src/process.rs, src/main.rs, tests/freehand.rs, README.md, README.vi.md, KB-001, QT-001, INDEX.md, CHANGELOG.md | Keep normal chat as the default; document one native PowerShell/Bash shell, approval for every command/context update, the unsandboxed reduced environment without `MYHARNESS_API_KEY`, unreceipted shell writes without rollback, 1–300 second timeout and unknown outcomes, context replacement associations, fixed-gate separate candidates, bytes/request/time meter, and no FreeHand session resume. Record six synthetic tests and 175 total passing tests without claiming live smoke. |
 | KB-001 runtime/security design | QT-001, AGENTS.md, README.md | Align implementation gates and contributor boundaries. |
 | QT-001 milestone status | README.md, INDEX.md, CHANGELOG.md | Record verified progress without implying all gates passed. |
 | First vertical slice and provider transport | README.md, KB-001, QT-001, REF-001, CHANGELOG.md | Record the actual commands, dependency choice, safety boundary, and remaining live-provider gate. |

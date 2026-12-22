@@ -1,6 +1,6 @@
 # myharness documentation index
 
-Updated: 2026-12-19. Status: labelled terminal chat, approved source-edit/create/browse tools, change-plan previews, bounded turn budgets, redacted egress checks, durable sanitized event journals with safe unresolved-call recovery, capability diagnostics and candidate health receipts are implemented in the working tree. Full token-aware compaction, arbitrary shell and a desktop GUI remain deferred.
+Updated: 2026-12-20. Status: normal chat remains the default. The opt-in `myharness freehand` mode adds one approved native shell, model-authored context replacement and a context-bytes/request/time meter. Its shell is unsandboxed, has no source receipts or rollback, and has no session resume. See README.md, KB-001, QT-001 and CHANGELOG.md for the exact boundary and verification status.
 
 | doc_id | Document | Purpose |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Updated: 2026-12-19. Status: labelled terminal chat, approved source-edit/create
 | REF-001 | [Research](reference/research.md) | Record primary-source findings and implementation alternatives. |
 
 Supporting navigation:
-- [README](../README.md): exact PowerShell launch steps, private provider setup, current limits, and verification status.
+- [README](../README.md): normal and `myharness freehand` launch steps, private provider setup, current limits, and verification status.
 - [README tiếng Việt](../README.vi.md): Vietnamese installation, approved editing, verification and safety guidance.
 - [Contributor rules](../AGENTS.md): constraints for future implementation.
 - [Git exclusions](../.gitignore): secrets, generated output, and local runtime state.

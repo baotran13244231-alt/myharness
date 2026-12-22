@@ -183,6 +183,7 @@ fn waiting_for_the_model_is_shown_as_host_status_not_a_reply() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn local_rebuild_tool_result_renders_c1_and_bidi_controls_once() {
     let root = support::fixture("chat-ui-rebuild-controls");

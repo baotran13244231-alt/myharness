@@ -40,7 +40,7 @@ pub fn run_chat(
     let mut journal = match crate::events::Journal::open(control, &workspace) {
         Ok(journal) => Some(journal),
         Err(error) => {
-            crate::ui::system(output, &format!("Event journal unavailable: {error}. Chat continues without durable session logging."))
+            crate::ui::warning(output, &format!("Event journal unavailable: {error}. Chat continues without durable session logging."))
                 .map_err(|e| e.to_string())?;
             None
         }
@@ -48,7 +48,7 @@ pub fn run_chat(
     match crate::edits::unfinished() {
         Ok(receipts) => {
             for receipt in receipts {
-                crate::ui::system(output, &format!("Unfinished edit receipt: {}. Source may have changed; inspect before a new edit. Nothing is replayed.", json!(receipt))).map_err(|e| e.to_string())?;
+                crate::ui::warning(output, &format!("Unfinished edit receipt: {}. Source may have changed; inspect before a new edit. Nothing is replayed.", json!(receipt))).map_err(|e| e.to_string())?;
             }
         }
         Err(error) => crate::ui::system(output, &format!("Edit storage warning: {error}"))
@@ -105,6 +105,7 @@ pub fn run_chat(
             "/clear" => {
                 history.clear();
                 candidate = None;
+                crate::ui::candidate(None);
                 tools = new_tools()?;
                 interrupted = false;
                 crate::ui::system(output, "Context cleared.").map_err(|error| error.to_string())?;
@@ -115,6 +116,13 @@ pub fn run_chat(
             "/resume" => match crate::events::load_latest(control, &workspace) {
                 Ok(Some((path, mut restored, unresolved))) => {
                     if unresolved > 0 {
+                        crate::ui::warning(
+                            output,
+                            &format!(
+                                "{unresolved} unfinished tool call(s) from the journal were omitted because their outcomes are unknown. No tool was replayed; inspect the workspace before repeating an operation."
+                            ),
+                        )
+                        .map_err(|error| error.to_string())?;
                         restored.push(json!({
                             "role": "assistant",
                             "content": format!(
@@ -124,6 +132,7 @@ pub fn run_chat(
                     }
                     history = restored;
                     candidate = None;
+                    crate::ui::candidate(None);
                     tools = new_tools()?;
                     interrupted = false;
                     let message = if unresolved == 0 {
@@ -149,6 +158,7 @@ pub fn run_chat(
             },
             "/rebuild" => {
                 candidate = None;
+                crate::ui::candidate(None);
                 tools.begin_turn();
                 let root = crate::project_root()?;
                 crate::ui::tool_start(output, "rebuild").map_err(|error| error.to_string())?;
@@ -158,6 +168,9 @@ pub fn run_chat(
                     .map_err(|error| error.to_string())?;
                 if result["ok"] == true {
                     candidate = result["candidate"].as_str().map(PathBuf::from);
+                    if let Some(path) = candidate.as_ref() {
+                        crate::ui::candidate(Some(path.as_path()));
+                    }
                 }
                 if let Some(journal) = journal.as_mut() {
                     let _ = journal.record("local_rebuild", result.clone(), Some(&history));
@@ -212,7 +225,7 @@ pub fn run_chat(
             }
             "" => {}
             _ if interrupted => {
-                crate::ui::system(output, "/clear is required before a new model request; no interrupted tool will be retried.").map_err(|error| error.to_string())?;
+                crate::ui::error(output, "/clear is required before a new model request; no interrupted tool will be retried.").map_err(|error| error.to_string())?;
             }
             prompt => match provider
                 .as_ref()
@@ -231,12 +244,18 @@ pub fn run_chat(
                 }) {
                 Ok((answer, checked_candidate)) => {
                     candidate = checked_candidate;
+                    if let Some(path) = candidate.as_ref() {
+                        crate::ui::candidate(Some(path.as_path()));
+                    }
+                    crate::ui::turn_finished();
                     crate::ui::answer(output, &answer).map_err(|error| error.to_string())?
                 }
                 Err(error) => {
                     candidate = None;
+                    crate::ui::candidate(None);
                     interrupted = true;
-                    crate::ui::system(
+                    crate::ui::turn_finished();
+                    crate::ui::error(
                         output,
                         &format!("error: {error}\nUse /clear before retrying an interrupted turn."),
                     )
@@ -261,6 +280,8 @@ fn turn(
     mut journal: Option<&mut crate::events::Journal>,
 ) -> Result<(String, Option<PathBuf>), String> {
     history.push(json!({"role":"user","content":prompt}));
+    crate::ui::user_prompt(prompt);
+    crate::ui::turn_started();
     if let Some(journal) = journal.as_deref_mut() {
         journal.record("user_prompt", json!({"text": prompt}), Some(history))?;
     }
@@ -318,7 +339,7 @@ fn turn(
                 "Potential secret-like data detected ({}) before provider disclosure. Findings are redacted; inspect the source and approve only if this transfer is intended.",
                 findings.join(", ")
             );
-            crate::ui::system(output, &description).map_err(|error| error.to_string())?;
+            crate::ui::warning(output, &description).map_err(|error| error.to_string())?;
             if !tools.authorize_egress(&root, input, output, &description)? {
                 return Err(
                     "potential secret disclosure denied; no provider request was sent".into(),
@@ -326,6 +347,7 @@ fn turn(
             }
         }
         crate::ui::system(output, "Waiting for model...").map_err(|error| error.to_string())?;
+        crate::ui::waiting_for_model();
         tools.ensure_time()?;
         let response = provider.request_with_context_deadline(
             history,
@@ -403,6 +425,7 @@ fn turn(
                 } else {
                     None
                 };
+                crate::ui::candidate(candidate.as_deref());
             }
             crate::ui::tool_result(output, name, &result).map_err(|error| error.to_string())?;
             history.push(

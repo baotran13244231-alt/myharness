@@ -129,6 +129,7 @@ fn chat_without_credentials_fails_without_echoing_secrets() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn rebuild_runs_tests_and_builds_a_release_candidate() {
     let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -195,6 +196,7 @@ fn rebuild_runs_tests_and_builds_a_release_candidate() {
     std::fs::remove_dir_all(temp).ok();
 }
 
+#[cfg(windows)]
 #[test]
 fn rebuild_does_not_build_when_tests_fail() {
     let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -226,6 +228,7 @@ fn rebuild_does_not_build_when_tests_fail() {
     std::fs::remove_dir_all(temp).ok();
 }
 
+#[cfg(windows)]
 #[test]
 fn synthetic_candidate_environment_cannot_bypass_health_check() {
     let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -276,6 +279,7 @@ fn make_test_project(temp: &std::path::Path) -> std::path::PathBuf {
     project
 }
 
+#[cfg(windows)]
 #[test]
 fn rebuild_strips_credentials_from_the_child_environment() {
     let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -307,6 +311,7 @@ fn rebuild_strips_credentials_from_the_child_environment() {
     std::fs::remove_dir_all(temp).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn rebuild_timeout_terminates_the_owned_process_tree() {
     use std::time::{Duration, Instant};

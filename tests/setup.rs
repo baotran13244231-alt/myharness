@@ -1,9 +1,11 @@
 #[allow(dead_code)]
 mod support;
 
+#[allow(unused_imports)]
 use serde_json::Value;
 use std::{fs, io::Write, path::Path, process::Stdio};
 
+#[cfg(windows)]
 #[test]
 fn setup_saves_private_provider_then_the_same_app_can_chat() {
     let root = support::fixture("first-run-setup");
@@ -80,6 +82,7 @@ fn setup_saves_private_provider_then_the_same_app_can_chat() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_default_location_saves_under_local_app_data() {
     let root = support::fixture("setup-c-default-location");
@@ -121,6 +124,7 @@ fn setup_default_location_saves_under_local_app_data() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[allow(dead_code)]
 struct RemoveDirectory(std::path::PathBuf);
 
 impl Drop for RemoveDirectory {
@@ -129,6 +133,7 @@ impl Drop for RemoveDirectory {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_refuses_existing_destinations_before_asking_for_a_key() {
     let root = support::fixture("setup-existing");
@@ -171,6 +176,7 @@ fn setup_refuses_existing_destinations_before_asking_for_a_key() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_requires_a_complete_confirmation_and_leaves_no_directories_on_cancel_or_eof() {
     let root = support::fixture("setup-cancel");
@@ -199,6 +205,7 @@ fn setup_requires_a_complete_confirmation_and_leaves_no_directories_on_cancel_or
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_rejects_empty_required_model_or_key_without_printing_input() {
     let root = support::fixture("setup-required");
@@ -231,6 +238,7 @@ fn setup_rejects_empty_required_model_or_key_without_printing_input() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_rejects_unknown_protocol_before_key_entry() {
     let root = support::fixture("setup-protocol");
@@ -251,6 +259,7 @@ fn setup_rejects_unknown_protocol_before_key_entry() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_accepts_only_safe_api_roots_not_full_endpoints() {
     let root = support::fixture("setup-api-root");
@@ -299,6 +308,7 @@ fn setup_accepts_only_safe_api_roots_not_full_endpoints() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_bounds_each_input_line_and_rejects_controls_without_echoing_values() {
     let root = support::fixture("setup-input-bounds");
@@ -342,6 +352,7 @@ fn setup_bounds_each_input_line_and_rejects_controls_without_echoing_values() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_keeps_credentials_outside_the_selected_workspace() {
     let root = support::fixture("setup-project-boundary");
@@ -394,6 +405,7 @@ fn setup_keeps_credentials_outside_the_selected_workspace() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 fn junction(alias: &Path, target: &Path) {
     use std::os::windows::process::CommandExt;
     let result = std::process::Command::new("cmd.exe")
@@ -436,6 +448,7 @@ fn setup_refuses_windows_stream_device_or_ambiguous_file_paths_before_prompting(
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn first_run_redirected_chat_keeps_local_rebuild_without_consuming_commands() {
     let root = support::fixture("setup-redirected-chat");
@@ -512,6 +525,7 @@ fn help_exposes_local_private_setup_and_its_limits() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn setup_defaults_to_chat_completions_and_saved_responses_modes_use_the_existing_loader() {
     let root = support::fixture("setup-saved-protocols");
@@ -587,6 +601,7 @@ fn setup_defaults_to_chat_completions_and_saved_responses_modes_use_the_existing
     fs::remove_dir_all(root).unwrap();
 }
 
+#[allow(dead_code)]
 fn run_setup(project: &Path, config: &Path, input: &str) -> std::process::Output {
     let mut child = setup_command(project, config)
         .arg("setup")

@@ -8,10 +8,22 @@ Mô tả lỗi cần sửa hoặc tính năng cần thêm trong chat, xem thay �
 
 Trình thiết lập riêng tư cho lần đầu dùng đã có trong mã nguồn hiện tại; khi cấu hình chưa sẵn sàng, bạn vẫn có thể dùng các lệnh cục bộ. Không nhập cài đặt Hermes hoặc lưu key vào kho mã.
 
-Trạng thái: chat hỗ trợ liệt kê, đọc, lập kế hoạch, sửa và tạo tệp, định dạng Rust, rồi kiểm tra và tạo ứng viên có receipt sức khỏe. Journal JSONL riêng hỗ trợ /resume với lịch sử đã làm sạch; tool dang dở được cảnh báo và không chạy lại. doctor --json báo khả năng mà không in credentials. Không có shell tùy ý hoặc tự kích hoạt ứng viên. Tuyến Chat Completions đã lưu vượt qua một nhiệm vụ sửa mã mẫu thật; tuyến XingchiAPI trước đây bị chặn theo chính sách máy khách.
+Trạng thái: chat thường vẫn là mặc định, hỗ trợ liệt kê, đọc, lập kế hoạch, sửa và tạo tệp, định dạng Rust, rồi kiểm tra và tạo ứng viên có receipt sức khỏe. Journal JSONL riêng hỗ trợ `/resume` với lịch sử đã làm sạch; tool dang dở được cảnh báo và không chạy lại. `doctor --json` báo khả năng mà không in credentials. Chế độ riêng, bật tường minh bằng `myharness freehand`, cung cấp shell cần duyệt; nó không đổi công cụ hoặc mặc định của chat thường. Không tự kích hoạt ứng viên. Tuyến Chat Completions đã lưu vượt qua một nhiệm vụ sửa mã mẫu thật; tuyến XingchiAPI trước đây bị chặn theo chính sách máy khách.
 
 Chạy lệnh từ thư mục kho mã đã clone. Môi trường đã kiểm là Windows native, có Rust/Cargo, Clippy, rustfmt, toolchain `x86_64-pc-windows-gnu` và `curl.exe` trong PATH. Chưa xác minh Linux hoặc macOS.
 Tên project/package/binary là `myharness`. Giữ cách viết hoa thư mục `Myharness` theo yêu cầu của chủ dự án.
+
+## Chế độ FreeHand
+
+Bật chế độ tùy chọn bằng `myharness freehand` (hoặc `myharness.exe freehand` trên Windows). Chạy `myharness` không có subcommand vẫn mở chat thường. FreeHand chỉ cung cấp một tool cho model là `shell`: dùng PowerShell native trên Windows và Bash ở nơi khác.
+
+Mỗi lệnh shell và mỗi lần cập nhật context đều cần host phê duyệt. Shell **không được sandbox** và dùng được quyền filesystem/mạng của tài khoản. Môi trường tiến trình con được rút gọn, bỏ `MYHARNESS_API_KEY`, nhưng lệnh được duyệt vẫn có thể đọc credential từ tệp trên đĩa. Ghi qua shell không tạo receipt của công cụ mã nguồn và không có rollback tự động.
+
+Timeout của lệnh từ 1 đến 300 giây. Khi hết giờ, kết quả cảnh báo outcome không rõ vì lệnh có thể đã sửa tệp trước khi dừng; hãy kiểm tra workspace trước khi chạy lại. Lời gọi được duyệt và thành công với `context` không rỗng sẽ thay lịch sử hội thoại cũ, đồng thời giữ yêu cầu hiện tại và cặp gọi/kết quả tool. Context rỗng giữ nguyên lịch sử. FreeHand không tiếp tục lại session đã lưu.
+
+Lệnh `/rebuild` dùng lại các cổng Cargo cố định hiện có và build một candidate riêng; nó không thay thế hoặc khởi động lại tiến trình đang chạy. Meter báo số byte context, số request và thời gian đã trôi qua, không phải token hoặc chi phí.
+
+Biên nhận kiểm Task 1–3 ghi nhận sáu test FreeHand synthetic trong tổng số 175 test pass, cùng với fmt và Clippy pass. Không khẳng định live smoke FreeHand đã đạt. Lượt cập nhật tài liệu trên Linux này không chạy bộ FreeHand test dùng PowerShell.
 
 ## Bắt đầu
 

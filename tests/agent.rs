@@ -222,6 +222,7 @@ fn both_protocols_request_plain_text_chat_without_rewriting_file_contents() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn chat_completions_build_approval_is_enforced_by_the_host() {
     use std::io::Write;
