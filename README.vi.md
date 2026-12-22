@@ -1,5 +1,9 @@
 # myharness
 
+<p align="center">
+  <img src="assets/myharness-icon.png" alt="Biểu tượng dự án myharness" width="160">
+</p>
+
 Tác tử lập trình Rust nhỏ gọn, hỗ trợ trò chuyện tương tác, chỉnh sửa mã nguồn có phê duyệt và biên dịch bản ứng viên qua các bước kiểm tra.
 
 [English](README.md) · [Tiếng Việt](README.vi.md)

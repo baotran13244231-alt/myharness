@@ -1,5 +1,9 @@
 # myharness
 
+<p align="center">
+  <img src="assets/myharness-icon.png" alt="myharness project logo" width="160">
+</p>
+
 A small Rust coding agent with interactive chat, approved source editing, and checked candidate rebuilds.
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
