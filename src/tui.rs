@@ -39,6 +39,15 @@ const TICK: Duration = Duration::from_millis(60);
 const MAX_LINES: usize = 4000;
 const MAX_WARNINGS: usize = 20;
 const STARS: usize = 24;
+const RAINBOW_COLORS: [(u8, u8, u8); 7] = [
+    (255, 65, 80),   // red
+    (255, 145, 55),  // orange
+    (255, 230, 80),  // yellow
+    (70, 230, 120),  // green
+    (65, 165, 255),  // blue
+    (105, 100, 255), // indigo
+    (210, 90, 255),  // violet
+];
 
 #[derive(Default)]
 struct Channel {
@@ -310,6 +319,8 @@ struct Star {
     y: u16,
     ch: char,
     phase: f32,
+    hue_phase: f32,
+    hue_offset: f32,
     speed: f32,
 }
 
@@ -317,11 +328,14 @@ impl Star {
     fn new(width: u16, height: u16) -> Self {
         let mut rng = rand::thread_rng();
         let chars = ['⠁', '⠂', '⠄', '⠈', '⠐', '·', '‧'];
+        let x = rng.gen_range(1..width.saturating_sub(1).max(2));
         Self {
-            x: rng.gen_range(1..width.saturating_sub(1).max(2)),
+            x,
             y: rng.gen_range(0..height.max(1)),
             ch: chars[rng.gen_range(0..chars.len())],
             phase: rng.gen_range(0.0..std::f32::consts::PI * 2.0),
+            hue_phase: 0.0,
+            hue_offset: x as f32 / width.max(1) as f32,
             speed: rng.gen_range(0.08..0.22),
         }
     }
@@ -334,17 +348,45 @@ impl Star {
             1.0
         };
         self.phase += self.speed * mult;
+        self.hue_phase += 0.045 * mult;
+        if self.hue_phase >= std::f32::consts::PI * 2.0 {
+            self.hue_phase -= std::f32::consts::PI * 2.0;
+        }
     }
 
     fn color(&self, state: State) -> Color {
-        let val = (self.phase.sin() + 1.0) / 2.0;
-        let b = (38.0 + val * 180.0) as u8;
-        match state {
-            State::Ready => Color::Rgb(b, b, b),
-            State::Thinking => Color::Rgb(b, (b as f32 * 0.8) as u8, 40),
-            State::Waiting => Color::Rgb((b as f32 * 0.7) as u8, b, (b as f32 * 0.8) as u8),
-        }
+        let pulse = (self.phase.sin() + 1.0) / 2.0;
+        let state_brightness = match state {
+            State::Ready => 0.88,
+            State::Thinking => 1.0,
+            State::Waiting => 0.94,
+        };
+        let brightness = (0.68 + pulse * 0.32) * state_brightness;
+        let hue = self.hue_offset + self.hue_phase / (std::f32::consts::PI * 2.0);
+        let (red, green, blue) = rainbow_rgb(hue);
+        Color::Rgb(
+            (red as f32 * brightness) as u8,
+            (green as f32 * brightness) as u8,
+            (blue as f32 * brightness) as u8,
+        )
     }
+}
+
+fn rainbow_rgb(position: f32) -> (u8, u8, u8) {
+    let position = position.rem_euclid(1.0) * RAINBOW_COLORS.len() as f32;
+    let start_index = position.floor() as usize % RAINBOW_COLORS.len();
+    let end_index = (start_index + 1) % RAINBOW_COLORS.len();
+    let blend = position.fract();
+    let start = RAINBOW_COLORS[start_index];
+    let end = RAINBOW_COLORS[end_index];
+    let interpolate =
+        |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * blend).round() as u8;
+
+    (
+        interpolate(start.0, end.0),
+        interpolate(start.1, end.1),
+        interpolate(start.2, end.2),
+    )
 }
 
 pub fn run(yolo: bool, control: Option<PathBuf>) -> Result<(), String> {
@@ -801,7 +843,7 @@ fn spawn_worker(
 
 #[cfg(test)]
 mod tests {
-    use super::{EventLog, GateState, UiEvent, UiState};
+    use super::{EventLog, GateState, UiEvent, UiState, rainbow_rgb};
 
     fn feed(events: Vec<UiEvent>) -> UiState {
         let mut ui = UiState::default();
@@ -926,6 +968,22 @@ mod tests {
     fn waiting_for_model_sets_the_waiting_state() {
         let ui = feed(vec![UiEvent::WaitingForModel]);
         assert!(ui.waiting_model);
+    }
+
+    #[test]
+    fn starfield_rainbow_cycles_through_seven_distinct_colors() {
+        let colors: Vec<_> = (0..7)
+            .map(|index| rainbow_rgb((index as f32 + 0.5) / 7.0))
+            .collect();
+
+        for (index, color) in colors.iter().enumerate() {
+            assert!(
+                colors[..index].iter().all(|previous| previous != color),
+                "rainbow color {index} should be distinct"
+            );
+        }
+        assert_eq!(rainbow_rgb(0.0), rainbow_rgb(1.0));
+        assert_ne!(rainbow_rgb(0.0), rainbow_rgb(0.02));
     }
 
     #[test]
