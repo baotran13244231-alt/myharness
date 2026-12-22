@@ -537,6 +537,10 @@ mod tests {
         ensure_private_directory(&state).unwrap();
 
         assert_private_state_acl(&state);
+        assert!(
+            !windows::ensure_private_acl(&state).unwrap(),
+            "an already-correct protected ACL should not be rewritten"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -548,7 +552,9 @@ mod tests {
         let state = root.join("state");
         fs::create_dir_all(&state).unwrap();
 
+        assert!(windows::ensure_private_acl(&state).unwrap());
         ensure_private_directory(&state).unwrap();
+        assert!(!windows::ensure_private_acl(&state).unwrap());
 
         assert_private_state_acl(&state);
         fs::remove_dir_all(root).unwrap();
@@ -644,11 +650,24 @@ mod windows {
         os::windows::{ffi::OsStrExt, io::FromRawHandle},
     };
 
+    const SE_FILE_OBJECT: u32 = 1;
+    const SDDL_REVISION_1: u32 = 1;
+    const DACL_SECURITY_INFORMATION: u32 = 0x00000004;
+    const SE_DACL_PROTECTED: u16 = 0x1000;
+    const ACL_SIZE_INFORMATION_CLASS: u32 = 2;
+
     #[repr(C)]
     struct SecurityAttributes {
         length: u32,
         descriptor: *mut c_void,
         inherit: i32,
+    }
+
+    #[repr(C)]
+    struct AclSizeInformation {
+        ace_count: u32,
+        _acl_bytes_in_use: u32,
+        _acl_bytes_free: u32,
     }
 
     #[link(name = "advapi32")]
@@ -665,6 +684,28 @@ mod windows {
             dacl: *mut *mut c_void,
             defaulted: *mut i32,
         ) -> i32;
+        fn GetSecurityDescriptorControl(
+            descriptor: *mut c_void,
+            control: *mut u16,
+            revision: *mut u32,
+        ) -> i32;
+        fn GetNamedSecurityInfoW(
+            name: *mut u16,
+            object_type: u32,
+            security_info: u32,
+            owner: *mut *mut c_void,
+            group: *mut *mut c_void,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            descriptor: *mut *mut c_void,
+        ) -> u32;
+        fn GetAclInformation(
+            acl: *mut c_void,
+            information: *mut c_void,
+            information_length: u32,
+            information_class: u32,
+        ) -> i32;
+        fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
         fn SetNamedSecurityInfoW(
             name: *mut u16,
             object_type: u32,
@@ -727,7 +768,7 @@ mod windows {
         if unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl.as_ptr(),
-                1,
+                SDDL_REVISION_1,
                 &mut descriptor,
                 std::ptr::null_mut(),
             )
@@ -770,7 +811,7 @@ mod windows {
         if unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl.as_ptr(),
-                1,
+                SDDL_REVISION_1,
                 &mut descriptor,
                 std::ptr::null_mut(),
             )
@@ -799,8 +840,8 @@ mod windows {
         let status = unsafe {
             SetNamedSecurityInfoW(
                 path.as_mut_ptr(),
-                1,
-                0x80000004,
+                SE_FILE_OBJECT,
+                0x80000000 | DACL_SECURITY_INFORMATION,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 dacl,
@@ -814,6 +855,109 @@ mod windows {
                 "cannot apply owner/SYSTEM-only state directory permissions (OS error {status})"
             ))
         }
+    }
+
+    fn acl_entries(acl: *mut c_void) -> Option<Vec<Vec<u8>>> {
+        if acl.is_null() {
+            return None;
+        }
+        let mut information = AclSizeInformation {
+            ace_count: 0,
+            _acl_bytes_in_use: 0,
+            _acl_bytes_free: 0,
+        };
+        if unsafe {
+            GetAclInformation(
+                acl,
+                (&mut information as *mut AclSizeInformation).cast(),
+                std::mem::size_of::<AclSizeInformation>() as u32,
+                ACL_SIZE_INFORMATION_CLASS,
+            )
+        } == 0
+        {
+            return None;
+        }
+
+        let mut entries = Vec::with_capacity(information.ace_count as usize);
+        for index in 0..information.ace_count {
+            let mut ace = std::ptr::null_mut();
+            if unsafe { GetAce(acl, index, &mut ace) } == 0 || ace.is_null() {
+                return None;
+            }
+            let size = unsafe { std::ptr::read_unaligned(ace.cast::<u16>().add(1)) } as usize;
+            if size < 4 {
+                return None;
+            }
+            entries.push(unsafe { std::slice::from_raw_parts(ace.cast::<u8>(), size).to_vec() });
+        }
+        entries.sort_unstable();
+        Some(entries)
+    }
+
+    fn dacl_matches(actual: *mut c_void, expected: *mut c_void) -> bool {
+        // Windows can reorder equivalent ACEs when storing a protected DACL.
+        match (acl_entries(actual), acl_entries(expected)) {
+            (Some(actual), Some(expected)) => actual == expected,
+            _ => false,
+        }
+    }
+
+    fn has_private_acl(path: &Path) -> Result<bool, String> {
+        let (expected_descriptor, expected_dacl) = private_dacl()?;
+        let mut path_wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut actual_dacl = std::ptr::null_mut();
+        let mut actual_descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                path_wide.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut actual_dacl,
+                std::ptr::null_mut(),
+                &mut actual_descriptor,
+            )
+        };
+        if status != 0 {
+            unsafe {
+                LocalFree(expected_descriptor);
+            }
+            return Err(format!(
+                "cannot inspect owner/SYSTEM-only state directory permissions (OS error {status})"
+            ));
+        }
+
+        let mut control = 0;
+        let mut revision = 0;
+        let matches = if unsafe {
+            GetSecurityDescriptorControl(actual_descriptor, &mut control, &mut revision)
+        } == 0
+        {
+            Err("cannot inspect owner/SYSTEM-only state directory permissions".into())
+        } else if control & SE_DACL_PROTECTED == 0 {
+            Ok(false)
+        } else {
+            Ok(dacl_matches(actual_dacl, expected_dacl))
+        };
+        unsafe {
+            LocalFree(actual_descriptor);
+            LocalFree(expected_descriptor);
+        }
+        matches
+    }
+
+    pub(super) fn ensure_private_acl(path: &Path) -> Result<bool, String> {
+        if has_private_acl(path)? {
+            return Ok(false);
+        }
+
+        let (descriptor, dacl) = private_dacl()?;
+        let result = apply_private_acl(path, dacl);
+        unsafe {
+            LocalFree(descriptor);
+        }
+        result.map(|()| true)
     }
 
     pub fn ensure_private_directory(path: &Path) -> Result<(), String> {
@@ -855,12 +999,7 @@ mod windows {
             }
         }
 
-        let (descriptor, dacl) = private_dacl()?;
-        let result = apply_private_acl(path, dacl);
-        unsafe {
-            LocalFree(descriptor);
-        }
-        result
+        ensure_private_acl(path).map(|_| ())
     }
 
     pub fn move_private_new(source: &Path, destination: &Path) -> io::Result<()> {
